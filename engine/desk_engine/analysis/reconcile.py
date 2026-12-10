@@ -16,13 +16,18 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from itertools import islice
 from typing import Any
 
 from ..errors import Invalid
 
 WINDOW_DAYS = 3
 MAX_ROWS = 50_000
+MAX_GROUP_SIZE = 8
+MAX_CANDIDATES = 24
+MAX_WORK_PER_MOVEMENT = 2_000
+MAX_TOTAL_WORK = 25_000
 
 # Column names as banks and spreadsheets write them (English, Arabic, Spanish, French). On a bank statement a
 # credit is money received and a debit is money paid: the bank's side of the account, the reverse of the ledger's.
@@ -148,7 +153,8 @@ def reconcile(statement: list[dict[str, Any]], book: list[dict[str, Any]], *, st
     Each movement has ``date``, ``in`` and ``out`` (one of them zero) and whatever identifies it. Signs follow the
     account holder: ``in`` raises the balance on both sides."""
     def moves(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [dict(x, _dir="in" if x["in"] else "out", _c=_cents(x["in"] or x["out"]))
+        return [dict(x, _dir="in" if x["in"] else "out", _c=_cents(x["in"] or x["out"]),
+                     _party=_party(x), _used=False)
                 for x in items if _cents(x["in"]) or _cents(x["out"])]
     s_moves, b_moves = moves(statement), moves(book)
     open_book: dict[tuple[str, int], list[dict[str, Any]]] = defaultdict(list)
@@ -168,6 +174,9 @@ def reconcile(statement: list[dict[str, Any]], book: list[dict[str, Any]], *, st
             pool.remove(b)
             matched.append({"statement": s, "book": b, "how": how, "days": _gap(s["date"], b["date"])})
         left = still
+    def clean(x: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in x.items() if not k.startswith("_")}
+    grouped_matches, ambiguous_groups, cut_short = _run_grouped_passes(left, open_book, window, clean)
     book_only = sorted((b for pool in open_book.values() for b in pool), key=lambda x: (x["date"], str(x.get("entry"))))
     bank_only = left
 
@@ -182,8 +191,6 @@ def reconcile(statement: list[dict[str, Any]], book: list[dict[str, Any]], *, st
                    else round(statement_opening - book_opening, 2))
     unexplained = None if difference is None else round(difference - explained - (opening_gap or 0.0), 2)
 
-    def clean(x: dict[str, Any]) -> dict[str, Any]:
-        return {k: v for k, v in x.items() if not k.startswith("_")}
     by_how: dict[str, int] = defaultdict(int)
     for m in matched:
         by_how[m["how"]] += 1
@@ -192,6 +199,9 @@ def reconcile(statement: list[dict[str, Any]], book: list[dict[str, Any]], *, st
             "opening_difference": opening_gap, "explained": explained, "unexplained": unexplained,
             "statement_movements": len(s_moves), "book_movements": len(b_moves), "matched": len(matched),
             "matched_by": dict(by_how), "window_days": window,
+            "grouped_matches": grouped_matches,
+            "ambiguous_groups": ambiguous_groups,
+            "grouped_search_cut_short": cut_short,
             "amount_only": [{"statement": clean(m["statement"]), "book": clean(m["book"]), "days": m["days"]}
                             for m in matched if m["how"] == "amount only"],
             "book_only": [clean(b) for b in book_only], "bank_only": [clean(s) for s in bank_only]}
@@ -208,3 +218,181 @@ def statement_balances(lines: list[dict[str, Any]], month: str) -> tuple[float |
     rows.sort(key=lambda x: (x["date"], -x["row"] if newest_first else x["row"]))
     first, last = rows[0], rows[-1]
     return round(first["balance"] - first["in"] + first["out"], 2), round(last["balance"], 2), last["date"]
+
+
+def _party(item: dict[str, Any]) -> str:
+    if item.get("party"):
+        return str(item["party"]).strip().lower()
+    text = str(item.get("text") or "").strip()
+    if " · " in text:
+        return text.rsplit(" · ", 1)[-1].strip().lower()
+    return ""
+
+
+def _party_ok(target_is_bank: bool, target: dict[str, Any], cand: dict[str, Any],
+              has_party: bool | None, group_party: str) -> tuple[bool, bool, str]:
+    c_party, t_party = cand["_party"], target["_party"]
+    if target_is_bank:
+        if has_party is None:
+            next_has, next_party = bool(c_party), c_party
+        else:
+            if bool(c_party) != has_party or (has_party and c_party != group_party):
+                return False, has_party, group_party
+            next_has, next_party = has_party, group_party
+        if next_party and t_party and next_party != t_party:
+            return False, next_has, next_party
+        return True, next_has, next_party
+    if t_party and c_party and c_party != t_party:
+        return False, True, t_party
+    return True, bool(t_party), t_party
+
+
+def _explain_group(single: dict[str, Any], group: list[dict[str, Any]], *, kind: str) -> tuple[str, int]:
+    days = max((_gap(single["date"], item["date"]) for item in group), default=0)
+    party = ""
+    for item in [single, *group]:
+        if item.get("party"):
+            party = str(item["party"]).strip()
+            break
+        txt = str(item.get("text") or "").strip()
+        if " · " in txt:
+            party = txt.rsplit(" · ", 1)[-1].strip()
+            break
+    direction = "receipt" if single.get("_dir") == "in" else "payment"
+    base = (f"one bank {direction} matched to {len(group)} ledger lines"
+            if kind == "one_bank_to_many_book"
+            else f"one ledger {direction} matched to {len(group)} bank lines")
+    return (f"{base} for {party}" if party else base), days
+
+
+def _find_subset_groups(target: dict[str, Any], candidates: list[dict[str, Any]], *, target_is_bank: bool,
+                        budget: list[int], max_group_size: int = MAX_GROUP_SIZE,
+                        max_work: int = MAX_WORK_PER_MOVEMENT) -> tuple[list[list[dict[str, Any]]], bool]:
+    n = len(candidates)
+    if n < 2:
+        return [], False
+    if budget[0] <= 0:
+        return [], True
+    suffix = [0] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        suffix[i] = suffix[i + 1] + candidates[i]["_c"]
+    target_c = target["_c"]
+    solutions: list[list[dict[str, Any]]] = []
+    seen_keys: set[tuple[int, ...]] = set()
+    work, hit_limit = 0, False
+
+    def dfs(idx: int, current_sum: int, path: list[dict[str, Any]], indices: list[int],
+            has_party: bool | None, group_party: str) -> None:
+        nonlocal work, hit_limit
+        if len(solutions) >= 2 or hit_limit:
+            return
+        work += 1
+        budget[0] -= 1
+        if work > max_work or budget[0] < 0:
+            hit_limit = True
+            return
+        if current_sum == target_c and len(path) >= 2:
+            key = tuple(indices)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                solutions.append(list(path))
+            return
+        if idx >= n or len(path) >= max_group_size or current_sum >= target_c or current_sum + suffix[idx] < target_c:
+            return
+        for i in range(idx, n):
+            if len(solutions) >= 2 or hit_limit:
+                return
+            cand = candidates[i]
+            if current_sum + cand["_c"] > target_c:
+                continue
+            ok, next_has, next_party = _party_ok(target_is_bank, target, cand, has_party, group_party)
+            if ok:
+                path.append(cand)
+                indices.append(i)
+                dfs(i + 1, current_sum + cand["_c"], path, indices, next_has, next_party)
+                indices.pop()
+                path.pop()
+
+    dfs(0, 0, [], [], None, "")
+    return solutions, hit_limit
+
+
+def _run_grouped_passes(left: list[dict[str, Any]], open_book: dict[tuple[str, int], list[dict[str, Any]]],
+                        window: int, clean: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    grouped_matches: list[dict[str, Any]] = []
+    ambiguous_groups: list[dict[str, Any]] = []
+    cut_short = 0
+    budget = [MAX_TOTAL_WORK]
+    book_by_day: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for items in open_book.values():
+        for b in items:
+            book_by_day[(b["_dir"], b["date"])].append(b)
+    day_cache: dict[str, tuple[str, ...]] = {}
+    def near_days(day_str: str) -> tuple[str, ...]:
+        res = day_cache.get(day_str)
+        if res is None:
+            base = date.fromisoformat(day_str)
+            res = tuple((base + timedelta(days=o)).isoformat() for o in range(-window, window + 1))
+            day_cache[day_str] = res
+        return res
+    for s in sorted(left, key=lambda x: (x["date"], x.get("row", 0), x["_c"])):
+        if budget[0] <= 0:
+            break
+        raw = list(islice((b for d_str in near_days(s["date"]) for b in book_by_day.get((s["_dir"], d_str), ())
+                           if not b["_used"] and 0 < b["_c"] < s["_c"]), MAX_CANDIDATES + 1))
+        if len(raw) < 2:
+            continue
+        truncated = len(raw) > MAX_CANDIDATES
+        sols, hit_limit = _find_subset_groups(s, raw[:MAX_CANDIDATES], target_is_bank=True, budget=budget)
+        if len(sols) == 1 and not hit_limit:
+            chosen = sorted(sols[0], key=lambda b: (b["date"], str(b.get("entry") or "")))
+            s["_used"] = True
+            for b in chosen:
+                b["_used"] = True
+                open_book[(b["_dir"], b["_c"])].remove(b)
+            why, days = _explain_group(s, chosen, kind="one_bank_to_many_book")
+            grouped_matches.append({"kind": "one_bank_to_many_book", "statement": clean(s),
+                                    "book": [clean(b) for b in chosen], "days": days, "why": why})
+        else:
+            if hit_limit or (truncated and len(sols) == 0):
+                cut_short += 1
+            if len(sols) >= 2:
+                ambiguous_groups.append({"kind": "one_bank_to_many_book", "statement": clean(s),
+                                         "candidates": [[clean(b) for b in grp] for grp in sols],
+                                         "why": "multiple matching book combinations within date window"})
+    left[:] = [s for s in left if not s["_used"]]
+    if budget[0] > 0 and left:
+        bank_by_day: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for s in left:
+            bank_by_day[(s["_dir"], s["date"])].append(s)
+        remaining_book = sorted((b for pool in open_book.values() for b in pool if not b["_used"]),
+                                key=lambda x: (x["date"], str(x.get("entry") or ""), x["_c"]))
+        for b in remaining_book:
+            if budget[0] <= 0:
+                break
+            if b["_used"]:
+                continue
+            raw = list(islice((s for d_str in near_days(b["date"]) for s in bank_by_day.get((b["_dir"], d_str), ())
+                               if not s["_used"] and 0 < s["_c"] < b["_c"]), MAX_CANDIDATES + 1))
+            if len(raw) < 2:
+                continue
+            truncated = len(raw) > MAX_CANDIDATES
+            sols, hit_limit = _find_subset_groups(b, raw[:MAX_CANDIDATES], target_is_bank=False, budget=budget)
+            if len(sols) == 1 and not hit_limit:
+                chosen = sorted(sols[0], key=lambda s: (s["date"], s.get("row", 0)))
+                b["_used"] = True
+                open_book[(b["_dir"], b["_c"])].remove(b)
+                for s in chosen:
+                    s["_used"] = True
+                why, days = _explain_group(b, chosen, kind="one_book_to_many_bank")
+                grouped_matches.append({"kind": "one_book_to_many_bank", "statement": [clean(s) for s in chosen],
+                                        "book": clean(b), "days": days, "why": why})
+            else:
+                if hit_limit or (truncated and len(sols) == 0):
+                    cut_short += 1
+                if len(sols) >= 2:
+                    ambiguous_groups.append({"kind": "one_book_to_many_bank", "book": clean(b),
+                                             "candidates": [[clean(s) for s in grp] for grp in sols],
+                                             "why": "multiple matching bank combinations within date window"})
+        left[:] = [s for s in left if not s["_used"]]
+    return grouped_matches, ambiguous_groups, cut_short

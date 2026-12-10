@@ -336,3 +336,112 @@ class Rules(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class GroupedReconciliation(unittest.TestCase):
+    def setUp(self) -> None:
+        self.h = Harness()
+        self.addCleanup(self.h.close)
+        self.ws = self.h.setup_workspace(with_model=False)
+        workspace = dict(self.h.engine.db.one("SELECT * FROM workspaces WHERE id = ?", (self.ws,)))
+        user = self.h.engine.db.one("SELECT user_id FROM members WHERE workspace_id = ?", (self.ws,))["user_id"]
+        self.ctx = ToolContext(self.h.engine, workspace, user)
+
+    def load(self, file: str, name: str, rows: list[list[Any]]) -> dict[str, Any]:
+        up = self.h.api("POST", f"/api/w/{self.ws}/imports", files={"file": (file, as_csv(rows))})
+        return self.h.api("POST", f"/api/w/{self.ws}/imports/{up['upload_id']}/commit",
+                          json={"name": name, "sheet": None, "header_row": 0})
+
+    def call(self, name: str, args: dict[str, Any]) -> Any:
+        async def go() -> Any:
+            tools = await registry.for_context(self.ctx)
+            return await tools[name].handler(self.ctx, args)
+        return asyncio.run(go())
+
+    def test_grouped_batch_receipt_reconciles_and_preserves_difference(self) -> None:
+        ledger = [GL_HEAD,
+                  *entry("2026-09-01", "JV-1", BANK, EQUITY, 10000.00, "Opening capital"),
+                  *entry("2026-10-10", "RCT-101", BANK, SALES, 100.00, "Order 1", "Alder Bakery"),
+                  *entry("2026-10-11", "RCT-102", BANK, SALES, 200.00, "Order 2", "Alder Bakery"),
+                  *entry("2026-10-12", "RCT-103", BANK, SALES, 300.00, "Order 3", "Alder Bakery"),
+                  *entry("2026-10-28", "PAY-109", RENT, BANK, 50.00, "Unpresented fee", "Civic Office")]
+        stmt = [["Date", "Description", "Money out", "Money in", "Balance"],
+                ["2026-10-01", "Balance brought forward", "", "", "10000.00"],
+                ["2026-10-12", "Batch credit Alder Bakery", "", "600.00", "10600.00"]]
+        self.load("gl.csv", "General ledger", ledger)
+        self.load("bank.csv", "Bank statement", stmt)
+        out = self.call("bank_reconciliation", {"statement": "Bank statement", "month": "2026-10"})
+        r = out.data
+        self.assertEqual(len(r["grouped_matches"]), 1)
+        gm = r["grouped_matches"][0]
+        self.assertEqual(gm["kind"], "one_bank_to_many_book")
+        self.assertEqual([x["entry"] for x in gm["book"]], ["RCT-101", "RCT-102", "RCT-103"])
+        self.assertIn("receipt", gm["why"])
+        self.assertIn("Alder Bakery", gm["why"])
+        self.assertEqual([x["entry"] for x in r["book_only"]], ["PAY-109"])
+        self.assertEqual((r["difference"], r["explained"], r["unexplained"]), (50.00, 50.00, 0.00))
+
+    def test_grouped_payment_run_reconciles_one_ledger_payment_to_many_bank_lines(self) -> None:
+        ledger = [GL_HEAD,
+                  *entry("2026-09-01", "JV-1", BANK, EQUITY, 10000.00, "Opening capital"),
+                  *entry("2026-10-15", "PAY-201", SUPPLIES, BANK, 450.00, "Supplier run", "Rowan Mills")]
+        stmt = [["Date", "Description", "Money out", "Money in", "Balance"],
+                ["2026-10-01", "Balance brought forward", "", "", "10000.00"],
+                ["2026-10-15", "Payment Rowan Mills part 1", "150.00", "", "9850.00"],
+                ["2026-10-16", "Payment Rowan Mills part 2", "100.00", "", "9750.00"],
+                ["2026-10-17", "Payment Rowan Mills part 3", "200.00", "", "9550.00"]]
+        self.load("gl.csv", "General ledger", ledger)
+        self.load("bank.csv", "Bank statement", stmt)
+        out = self.call("bank_reconciliation", {"statement": "Bank statement", "month": "2026-10"})
+        r = out.data
+        self.assertEqual(len(r["grouped_matches"]), 1)
+        gm = r["grouped_matches"][0]
+        self.assertEqual(gm["kind"], "one_book_to_many_bank")
+        self.assertEqual(gm["book"]["entry"], "PAY-201")
+        self.assertEqual(len(gm["statement"]), 3)
+        self.assertIn("payment", gm["why"])
+        self.assertIn("Rowan Mills", gm["why"])
+        self.assertEqual((r["difference"], r["explained"], r["unexplained"]), (0.00, 0.00, 0.00))
+
+    def test_ambiguous_grouped_match_stays_unmatched_and_lists_both_candidates(self) -> None:
+        ledger = [GL_HEAD,
+                  *entry("2026-09-01", "JV-1", BANK, EQUITY, 5000.00, "Opening capital"),
+                  *entry("2026-10-10", "RCT-301", BANK, SALES, 100.00, "Invoice A", "Kestrel Print"),
+                  *entry("2026-10-10", "RCT-302", BANK, SALES, 200.00, "Invoice B", "Kestrel Print"),
+                  *entry("2026-10-11", "RCT-303", BANK, SALES, 120.00, "Invoice C", "Kestrel Print"),
+                  *entry("2026-10-11", "RCT-304", BANK, SALES, 180.00, "Invoice D", "Kestrel Print")]
+        stmt = [["Date", "Description", "Money out", "Money in", "Balance"],
+                ["2026-10-01", "Balance brought forward", "", "", "5000.00"],
+                ["2026-10-12", "Credit Kestrel Print", "", "300.00", "5300.00"]]
+        self.load("gl.csv", "General ledger", ledger)
+        self.load("bank.csv", "Bank statement", stmt)
+        out = self.call("bank_reconciliation", {"statement": "Bank statement", "month": "2026-10"})
+        r = out.data
+        self.assertEqual(r["grouped_matches"], [])
+        self.assertEqual(len(r["ambiguous_groups"]), 1)
+        self.assertEqual(len(r["ambiguous_groups"][0]["candidates"]), 2)
+        self.assertEqual(len(r["book_only"]), 4)
+        self.assertEqual(len(r["bank_only"]), 1)
+        self.assertIn("Ambiguous grouped candidates", out.for_model())
+        self.assertEqual((r["difference"], r["explained"], r["unexplained"]), (-300.00, -300.00, 0.00))
+
+    def test_grouped_search_cut_short_is_reported(self) -> None:
+        stmt = [{"row": 1, "date": "2026-10-15", "in": 999.00, "out": 0.0, "balance": None, "text": "Target"}]
+        book = [{"entry": f"RCT-{i}", "date": "2026-10-15", "in": 1.00 + i * 0.01, "out": 0.0, "text": "Item", "party": "Same"}
+                for i in range(27)]
+        r = reconcile(stmt, book, statement_opening=0.0, statement_closing=999.0,
+                      book_opening=0.0, book_closing=round(sum(x["in"] for x in book), 2))
+        self.assertGreaterEqual(r["grouped_search_cut_short"], 1)
+
+    def test_grouped_reconciliation_50000_rows_is_bounded(self) -> None:
+        import time
+        stmt = [{"row": i + 1, "date": f"2026-10-{(i % 28) + 1:02d}", "in": 100.00 + (i % 50), "out": 0.0, "balance": None, "text": f"Batch {i}"}
+                for i in range(10_000)]
+        book = [{"entry": f"RCT-{i}", "date": f"2026-10-{(i % 28) + 1:02d}", "in": 10.00 + (i % 25), "out": 0.0, "text": "Split", "party": f"Party-{i % 10000}"}
+                for i in range(40_000)]
+        t0 = time.perf_counter()
+        r = reconcile(stmt, book, statement_opening=0.0, statement_closing=1_000_000.0,
+                      book_opening=0.0, book_closing=400_000.0)
+        elapsed = time.perf_counter() - t0
+        print(f"50k_rows_time={elapsed:.4f}s")
+        self.assertLess(elapsed, 2.0, f"50,000 rows took {elapsed:.2f}s")
+        self.assertEqual(round(r["difference"] - r["explained"], 2), r["unexplained"])
