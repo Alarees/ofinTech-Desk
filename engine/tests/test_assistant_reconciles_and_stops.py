@@ -426,18 +426,55 @@ class GroupedReconciliation(unittest.TestCase):
 
     def test_grouped_search_cut_short_is_reported(self) -> None:
         stmt = [{"row": 1, "date": "2026-10-15", "in": 999.00, "out": 0.0, "balance": None, "text": "Target"}]
-        book = [{"entry": f"RCT-{i}", "date": "2026-10-15", "in": 1.00 + i * 0.01, "out": 0.0, "text": "Item", "party": "Same"}
-                for i in range(27)]
+        book = [{"entry": f"RCT-{i}", "date": "2026-10-15", "in": 1.00 + i * 0.01, "out": 0.0, "text": "Item",
+                 "party": "Same"} for i in range(27)]
         r = reconcile(stmt, book, statement_opening=0.0, statement_closing=999.0,
                       book_opening=0.0, book_closing=round(sum(x["in"] for x in book), 2))
         self.assertGreaterEqual(r["grouped_search_cut_short"], 1)
 
+    def test_a_second_combination_past_the_candidate_cap_is_not_a_match(self) -> None:
+        # One receipt of 100.00 for a party with 26 open lines: 60 + 40 and 70 + 30 both fit, so neither is a
+        # group. A single combination found over a capped list is not proof that it is the only one.
+        stmt = [{"row": 1, "date": "2026-10-15", "in": 100.00, "out": 0.0, "balance": None, "text": "Credit"}]
+        book = ([{"entry": "A-60", "date": "2026-10-15", "in": 60.00, "out": 0.0, "text": "x", "party": "Larch Ltd"},
+                 {"entry": "A-40", "date": "2026-10-15", "in": 40.00, "out": 0.0, "text": "x", "party": "Larch Ltd"}]
+                + [{"entry": f"P-{i}", "date": "2026-10-15", "in": 1.00, "out": 0.0, "text": "x",
+                    "party": "Larch Ltd"} for i in range(22)]
+                + [{"entry": "A-70", "date": "2026-10-15", "in": 70.00, "out": 0.0, "text": "x", "party": "Larch Ltd"},
+                   {"entry": "A-30", "date": "2026-10-15", "in": 30.00, "out": 0.0, "text": "x", "party": "Larch Ltd"}])
+        r = reconcile(stmt, book, statement_opening=0.0, statement_closing=100.0,
+                      book_opening=0.0, book_closing=round(sum(x["in"] for x in book), 2))
+        self.assertEqual(r["grouped_matches"], [])
+        self.assertEqual(len(r["ambiguous_groups"]), 1)
+        self.assertEqual(len(r["ambiguous_groups"][0]["candidates"]), 2)
+        self.assertEqual(len(r["bank_only"]), 1)
+
+    def test_the_party_on_the_statement_keeps_a_busy_day_groupable(self) -> None:
+        # 400 batch receipts on one day, each the sum of its own party's three lines. The candidates are taken per
+        # party, so another party's lines cannot crowd out the right ones; when the statement line names no party
+        # the day holds more parties than the cap allows, and that is reported instead of guessed.
+        def books() -> list[dict[str, Any]]:
+            return [{"entry": f"RCT-{i}-{part}", "date": "2026-10-15", "in": part, "out": 0.0, "text": "Order",
+                     "party": f"Party-{i}"} for i in range(400) for part in (100.00 + i, 200.00, 300.00)]
+        total = round(sum(x["in"] for x in books()), 2)
+        named = [{"row": i + 1, "date": "2026-10-15", "in": 600.00 + i, "out": 0.0, "balance": None,
+                  "text": f"Batch credit · Party-{i}"} for i in range(400)]
+        r = reconcile(named, books(), statement_opening=0.0, statement_closing=total,
+                      book_opening=0.0, book_closing=total)
+        self.assertEqual(len(r["grouped_matches"]), 400)
+        self.assertEqual((r["grouped_search_cut_short"], r["bank_only"], r["unexplained"]), (0, [], 0.00))
+        unnamed = [dict(x, text="Batch credit") for x in named]
+        r = reconcile(unnamed, books(), statement_opening=0.0, statement_closing=total,
+                      book_opening=0.0, book_closing=total)
+        self.assertEqual(r["grouped_matches"], [])
+        self.assertEqual(r["grouped_search_cut_short"], 400)
+
     def test_grouped_reconciliation_50000_rows_is_bounded(self) -> None:
         import time
-        stmt = [{"row": i + 1, "date": f"2026-10-{(i % 28) + 1:02d}", "in": 100.00 + (i % 50), "out": 0.0, "balance": None, "text": f"Batch {i}"}
-                for i in range(10_000)]
-        book = [{"entry": f"RCT-{i}", "date": f"2026-10-{(i % 28) + 1:02d}", "in": 10.00 + (i % 25), "out": 0.0, "text": "Split", "party": f"Party-{i % 10000}"}
-                for i in range(40_000)]
+        stmt = [{"row": i + 1, "date": f"2026-10-{(i % 28) + 1:02d}", "in": 100.00 + (i % 50), "out": 0.0,
+                 "balance": None, "text": f"Batch {i}"} for i in range(10_000)]
+        book = [{"entry": f"RCT-{i}", "date": f"2026-10-{(i % 28) + 1:02d}", "in": 10.00 + (i % 25), "out": 0.0,
+                 "text": "Split", "party": f"Party-{i % 10000}"} for i in range(40_000)]
         t0 = time.perf_counter()
         r = reconcile(stmt, book, statement_opening=0.0, statement_closing=1_000_000.0,
                       book_opening=0.0, book_closing=400_000.0)

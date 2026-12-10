@@ -15,9 +15,9 @@ answer), so it is answered here, in code, and the model reports it.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from itertools import islice
 from typing import Any
 
 from ..errors import Invalid
@@ -27,7 +27,8 @@ MAX_ROWS = 50_000
 MAX_GROUP_SIZE = 8
 MAX_CANDIDATES = 24
 MAX_WORK_PER_MOVEMENT = 2_000
-MAX_TOTAL_WORK = 25_000
+MAX_TOTAL_WORK = 2_000_000
+MAX_PARTIES_PER_MOVEMENT = 12
 
 # Column names as banks and spreadsheets write them (English, Arabic, Spanish, French). On a bank statement a
 # credit is money received and a debit is money paid: the bank's side of the account, the reverse of the ledger's.
@@ -317,17 +318,108 @@ def _find_subset_groups(target: dict[str, Any], candidates: list[dict[str, Any]]
     return solutions, hit_limit
 
 
+def _candidate_blocks(target: dict[str, Any], by_day_party: Any, days: tuple[str, ...], *,
+                      max_parties: int = MAX_PARTIES_PER_MOVEMENT,
+                      max_block: int = MAX_CANDIDATES) -> tuple[list[list[dict[str, Any]]], bool]:
+    """The lines a movement could be a group of, in one block per party, and whether anything was left out.
+
+    A group is all of one party or all of none (``_party_ok``), so searching party by party is the same search as
+    over one long list, and a cap then leaves out lines of one party instead of hiding a whole party behind the
+    lines of others. A movement that names its party reads two blocks, its own and the party-less one; a movement
+    that names none reads the parties of its days until the cap, and says so.
+
+    Each day's lines are held in order of amount, so the lines below the movement are found without reading the
+    day, and the largest of them are taken first: a group of few large lines is what a batch or a payment run
+    looks like. A block whose lines do not reach the movement is dropped, because no subset of it can: that is a
+    proof, not a guess, and it is not counted as left out."""
+    t_party, t_c = target["_party"], target["_c"]
+    blocks: dict[str, list[dict[str, Any]]] = {}
+    left_out = False
+    for day in days:
+        day_parties = by_day_party.get((target["_dir"], day))
+        if not day_parties:
+            continue
+        for name in ((t_party, "") if t_party else day_parties):   # lazy: the cap below ends the scan
+            pair = day_parties.get(name)
+            if pair is None:
+                continue
+            items, cents = pair
+            stop = bisect_left(cents, t_c)        # the lines strictly below the movement, largest last
+            if not stop:
+                continue
+            block = blocks.get(name)
+            if block is None:
+                if len(blocks) >= max_parties:
+                    left_out = True
+                    break
+                block = blocks[name] = []
+            for i in range(stop - 1, -1, -1):
+                if items[i]["_used"]:
+                    continue
+                if len(block) >= max_block:
+                    left_out = True
+                    break
+                block.append(items[i])
+        if left_out and len(blocks) >= max_parties:
+            break
+    out = [b for b in blocks.values() if len(b) >= 2 and sum(x["_c"] for x in b) >= t_c]
+    return out, left_out
+
+
+def _grouped_pass(targets: list[dict[str, Any]], by_day_party: dict[tuple[str, str], dict[str, list[dict[str, Any]]]],
+                  days_of: Any, *, target_is_bank: bool, budget: list[int], clean: Any,
+                  take: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """One grouped pass over ``targets``. ``take`` marks a matched group as used on both sides.
+
+    A group is reported only when the search finished: one combination, the work limit untouched, and nothing left
+    out of the candidates. A single combination found over a capped list is not proof that it is the only one, so
+    it is left unmatched and counted as cut short, which is what the count in the result means."""
+    grouped: list[dict[str, Any]] = []
+    ambiguous: list[dict[str, Any]] = []
+    kind = "one_bank_to_many_book" if target_is_bank else "one_book_to_many_bank"
+    cut_short = 0
+    for t in targets:
+        if t["_used"]:
+            continue
+        if budget[0] <= 0:
+            cut_short += 1          # the work ran out before this movement was looked at
+            continue
+        blocks, left_out = _candidate_blocks(t, by_day_party, days_of(t["date"]))
+        if not blocks:
+            if left_out:
+                cut_short += 1
+            continue
+        sols: list[list[dict[str, Any]]] = []
+        hit_limit = False
+        for block in blocks:
+            got, cut = _find_subset_groups(t, block, target_is_bank=target_is_bank, budget=budget)
+            hit_limit = hit_limit or cut
+            sols.extend(got)
+            if len(sols) >= 2:
+                break
+        if len(sols) == 1 and not hit_limit and not left_out:
+            chosen = sorted(sols[0], key=lambda x: (x["date"], str(x.get("entry") or ""), x.get("row", 0)))
+            take(t, chosen)
+            why, days = _explain_group(t, chosen, kind=kind)
+            group = [clean(x) for x in chosen]
+            one, many = (clean(t), group) if target_is_bank else (group, clean(t))
+            grouped.append({"kind": kind, "statement": one, "book": many, "days": days, "why": why})
+            continue
+        if len(sols) >= 2:
+            side = "book" if target_is_bank else "bank"
+            ambiguous.append({"kind": kind, **({"statement": clean(t)} if target_is_bank else {"book": clean(t)}),
+                              "candidates": [[clean(x) for x in grp] for grp in sols],
+                              "why": f"multiple matching {side} combinations within date window"})
+        elif hit_limit or left_out:
+            cut_short += 1
+    return grouped, ambiguous, cut_short
+
+
 def _run_grouped_passes(left: list[dict[str, Any]], open_book: dict[tuple[str, int], list[dict[str, Any]]],
                         window: int, clean: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
-    grouped_matches: list[dict[str, Any]] = []
-    ambiguous_groups: list[dict[str, Any]] = []
-    cut_short = 0
     budget = [MAX_TOTAL_WORK]
-    book_by_day: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-    for items in open_book.values():
-        for b in items:
-            book_by_day[(b["_dir"], b["date"])].append(b)
     day_cache: dict[str, tuple[str, ...]] = {}
+
     def near_days(day_str: str) -> tuple[str, ...]:
         res = day_cache.get(day_str)
         if res is None:
@@ -335,64 +427,41 @@ def _run_grouped_passes(left: list[dict[str, Any]], open_book: dict[tuple[str, i
             res = tuple((base + timedelta(days=o)).isoformat() for o in range(-window, window + 1))
             day_cache[day_str] = res
         return res
-    for s in sorted(left, key=lambda x: (x["date"], x.get("row", 0), x["_c"])):
-        if budget[0] <= 0:
-            break
-        raw = list(islice((b for d_str in near_days(s["date"]) for b in book_by_day.get((s["_dir"], d_str), ())
-                           if not b["_used"] and 0 < b["_c"] < s["_c"]), MAX_CANDIDATES + 1))
-        if len(raw) < 2:
-            continue
-        truncated = len(raw) > MAX_CANDIDATES
-        sols, hit_limit = _find_subset_groups(s, raw[:MAX_CANDIDATES], target_is_bank=True, budget=budget)
-        if len(sols) == 1 and not hit_limit:
-            chosen = sorted(sols[0], key=lambda b: (b["date"], str(b.get("entry") or "")))
+
+    def index(items: Any) -> dict[tuple[str, str], dict[str, tuple[list[dict[str, Any]], list[int]]]]:
+        """The movements by direction and day, then by party, each day's lines in order of amount."""
+        buckets: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = defaultdict(lambda: defaultdict(list))
+        for x in items:
+            buckets[(x["_dir"], x["date"])][x["_party"]].append(x)
+        out: dict[tuple[str, str], dict[str, tuple[list[dict[str, Any]], list[int]]]] = {}
+        for key, parties in buckets.items():
+            day: dict[str, tuple[list[dict[str, Any]], list[int]]] = {}
+            for name, lst in parties.items():
+                lst.sort(key=lambda x: (x["_c"], x["date"], str(x.get("entry") or ""), x.get("row", 0)))
+                day[name] = (lst, [x["_c"] for x in lst])
+            out[key] = day
+        return out
+
+    def take_book(s: dict[str, Any], chosen: list[dict[str, Any]]) -> None:
+        s["_used"] = True
+        for b in chosen:
+            b["_used"] = True
+            open_book[(b["_dir"], b["_c"])].remove(b)
+
+    def take_bank(b: dict[str, Any], chosen: list[dict[str, Any]]) -> None:
+        b["_used"] = True
+        open_book[(b["_dir"], b["_c"])].remove(b)
+        for s in chosen:
             s["_used"] = True
-            for b in chosen:
-                b["_used"] = True
-                open_book[(b["_dir"], b["_c"])].remove(b)
-            why, days = _explain_group(s, chosen, kind="one_bank_to_many_book")
-            grouped_matches.append({"kind": "one_bank_to_many_book", "statement": clean(s),
-                                    "book": [clean(b) for b in chosen], "days": days, "why": why})
-        else:
-            if hit_limit or (truncated and len(sols) == 0):
-                cut_short += 1
-            if len(sols) >= 2:
-                ambiguous_groups.append({"kind": "one_bank_to_many_book", "statement": clean(s),
-                                         "candidates": [[clean(b) for b in grp] for grp in sols],
-                                         "why": "multiple matching book combinations within date window"})
+
+    book_lines = [b for pool in open_book.values() for b in pool]
+    grouped, ambiguous, cut_short = _grouped_pass(
+        sorted(left, key=lambda x: (x["date"], x.get("row", 0), x["_c"])), index(book_lines), near_days,
+        target_is_bank=True, budget=budget, clean=clean, take=take_book)
     left[:] = [s for s in left if not s["_used"]]
-    if budget[0] > 0 and left:
-        bank_by_day: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-        for s in left:
-            bank_by_day[(s["_dir"], s["date"])].append(s)
-        remaining_book = sorted((b for pool in open_book.values() for b in pool if not b["_used"]),
-                                key=lambda x: (x["date"], str(x.get("entry") or ""), x["_c"]))
-        for b in remaining_book:
-            if budget[0] <= 0:
-                break
-            if b["_used"]:
-                continue
-            raw = list(islice((s for d_str in near_days(b["date"]) for s in bank_by_day.get((b["_dir"], d_str), ())
-                               if not s["_used"] and 0 < s["_c"] < b["_c"]), MAX_CANDIDATES + 1))
-            if len(raw) < 2:
-                continue
-            truncated = len(raw) > MAX_CANDIDATES
-            sols, hit_limit = _find_subset_groups(b, raw[:MAX_CANDIDATES], target_is_bank=False, budget=budget)
-            if len(sols) == 1 and not hit_limit:
-                chosen = sorted(sols[0], key=lambda s: (s["date"], s.get("row", 0)))
-                b["_used"] = True
-                open_book[(b["_dir"], b["_c"])].remove(b)
-                for s in chosen:
-                    s["_used"] = True
-                why, days = _explain_group(b, chosen, kind="one_book_to_many_bank")
-                grouped_matches.append({"kind": "one_book_to_many_bank", "statement": [clean(s) for s in chosen],
-                                        "book": clean(b), "days": days, "why": why})
-            else:
-                if hit_limit or (truncated and len(sols) == 0):
-                    cut_short += 1
-                if len(sols) >= 2:
-                    ambiguous_groups.append({"kind": "one_book_to_many_bank", "book": clean(b),
-                                             "candidates": [[clean(s) for s in grp] for grp in sols],
-                                             "why": "multiple matching bank combinations within date window"})
-        left[:] = [s for s in left if not s["_used"]]
-    return grouped_matches, ambiguous_groups, cut_short
+    more = sorted((b for b in book_lines if not b["_used"]),
+                  key=lambda x: (x["date"], str(x.get("entry") or ""), x["_c"]))
+    g2, a2, c2 = _grouped_pass(more, index(left), near_days, target_is_bank=False, budget=budget,
+                               clean=clean, take=take_bank)
+    left[:] = [s for s in left if not s["_used"]]
+    return grouped + g2, ambiguous + a2, cut_short + c2

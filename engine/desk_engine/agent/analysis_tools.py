@@ -436,7 +436,8 @@ async def _bank_reconciliation(ctx: ToolContext, a: dict[str, Any]) -> ToolOutpu
     lines.append(f"Matched {r['matched']} movements, out of {r['statement_movements']} on the statement and "
                  f"{r['book_movements']} in the ledger: {by.get('same date', 0)} on the same date, "
                  f"{by.get('within ' + str(r['window_days']) + ' days', 0)} within {r['window_days']} days, "
-                 f"{by.get('amount only', 0)} on the amount alone" + (f", plus {len(r['grouped_matches'])} grouped {'match' if len(r['grouped_matches']) == 1 else 'matches'}." if r.get("grouped_matches") else "."))
+                 f"{by.get('amount only', 0)} on the amount alone"
+                 + (f", plus {len(r['grouped_matches'])} in groups." if r.get("grouped_matches") else "."))
     lines.append(f"In the ledger, not on the statement ({len(r['book_only'])}):"
                  + ("" if r["book_only"] else " none."))
     lines += [f"- {x['entry']}, {x['date']}, {_move(x)}" + (f", {x['text']}" if x["text"] else "")
@@ -470,7 +471,9 @@ async def _bank_reconciliation(ctx: ToolContext, a: dict[str, Any]) -> ToolOutpu
             for m in r["ambiguous_groups"][:10]) + ".")
     if r.get("grouped_search_cut_short"):
         n_cut = r["grouped_search_cut_short"]
-        lines.append(f"Grouped search cut short for {n_cut} {'movement' if n_cut == 1 else 'movements'} (capped at 24 candidates, groups of up to 8, and bounded search work).")
+        lines.append(f"Grouped search cut short for {n_cut} "
+                     f"{'movement' if n_cut == 1 else 'movements'}: more candidates, parties or search work than "
+                     f"the limits allow, so no group is claimed for {'it' if n_cut == 1 else 'them'}.")
     if r["difference"] is not None:
         lines.append(f"The unmatched items explain {r['explained']:,.2f} of the difference; unexplained: "
                      f"{r['unexplained']:,.2f}.")
