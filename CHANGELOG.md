@@ -7,6 +7,22 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Bank reconciliation matches one movement against several, for batch receipts and payment runs.** After the
+  one-to-one passes, `reconcile` searches bounded subsets in both directions (`one_bank_to_many_book` and
+  `one_book_to_many_bank`) inside the date window, and reports each group with its lines, its party and its
+  direction. A group is reported only when it is the only combination that fits: two combinations are left
+  unmatched and both are listed in `ambiguous_groups`, and so is a single combination found after the search was
+  capped, because one combination over a capped list is no proof that it is the only one. Candidates are gathered
+  one party at a time, since a group is of one party or of none, so another party's lines cannot crowd out the
+  right ones. The limits are a group of 8, 24 candidates a party, 12 parties a movement and a total work budget;
+  `grouped_search_cut_short` counts the movements the limits stopped, and the close tool says so in words rather
+  than passing a guess off as a group. The arithmetic of `explained` and `unexplained` is unchanged (#49).
+
+  Measured on 50,000 rows (10,000 statement lines against 40,000 ledger lines) on one laptop: 0.78 s, against
+  0.16 s for the same file before this change. On a day of 400 batch receipts whose statement lines name their
+  party, 400 of 400 group in 0.01 s; when the statement names no party, none is claimed and all 400 are counted
+  as cut short.
+
 - **Invoice images and scanned PDFs can be read visually, with cloud vision off by default.** Images (PNG, JPEG,
   TIFF) and scanned PDFs without an embedded text layer index cleanly without Tesseract, attach normalized page
   images (up to 2048 px and four pages) in `read_document`, and fall back to text when a model refuses image

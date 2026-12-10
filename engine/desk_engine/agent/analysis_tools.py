@@ -436,7 +436,8 @@ async def _bank_reconciliation(ctx: ToolContext, a: dict[str, Any]) -> ToolOutpu
     lines.append(f"Matched {r['matched']} movements, out of {r['statement_movements']} on the statement and "
                  f"{r['book_movements']} in the ledger: {by.get('same date', 0)} on the same date, "
                  f"{by.get('within ' + str(r['window_days']) + ' days', 0)} within {r['window_days']} days, "
-                 f"{by.get('amount only', 0)} on the amount alone.")
+                 f"{by.get('amount only', 0)} on the amount alone"
+                 + (f", plus {len(r['grouped_matches'])} in groups." if r.get("grouped_matches") else "."))
     lines.append(f"In the ledger, not on the statement ({len(r['book_only'])}):"
                  + ("" if r["book_only"] else " none."))
     lines += [f"- {x['entry']}, {x['date']}, {_move(x)}" + (f", {x['text']}" if x["text"] else "")
@@ -452,6 +453,27 @@ async def _bank_reconciliation(ctx: ToolContext, a: dict[str, Any]) -> ToolOutpu
         lines.append("Matched on the amount alone, dates apart (worth a look): " + "; ".join(
             f"{m['book']['entry']} ({m['book']['date']}) with row {m['statement']['row']} ({m['statement']['date']}), "
             f"{_move(m['statement'])}" for m in r["amount_only"][:10]) + ".")
+    if r.get("grouped_matches"):
+        lines.append("Grouped matches: " + "; ".join(
+            f"{m['why']} ({m['statement']['in'] or m['statement']['out']:,.2f})"
+            if m["kind"] == "one_bank_to_many_book" else
+            f"{m['why']} ({m['book']['in'] or m['book']['out']:,.2f})"
+            for m in r["grouped_matches"][:10]) + ".")
+    if r.get("ambiguous_groups"):
+        lines.append("Ambiguous grouped candidates (left unmatched): " + "; ".join(
+            f"row {m['statement']['row']} ({m['statement']['in'] or m['statement']['out']:,.2f}) has "
+            f"{len(m['candidates'])} candidate groups: "
+            + " vs ".join(" + ".join(x.get("entry") or f"row {x.get('row')}" for x in grp) for grp in m["candidates"])
+            if m["kind"] == "one_bank_to_many_book" else
+            f"{m['book']['entry']} ({m['book']['in'] or m['book']['out']:,.2f}) has "
+            f"{len(m['candidates'])} candidate groups: "
+            + " vs ".join(" + ".join(f"row {x.get('row')}" for x in grp) for grp in m["candidates"])
+            for m in r["ambiguous_groups"][:10]) + ".")
+    if r.get("grouped_search_cut_short"):
+        n_cut = r["grouped_search_cut_short"]
+        lines.append(f"Grouped search cut short for {n_cut} "
+                     f"{'movement' if n_cut == 1 else 'movements'}: more candidates, parties or search work than "
+                     f"the limits allow, so no group is claimed for {'it' if n_cut == 1 else 'them'}.")
     if r["difference"] is not None:
         lines.append(f"The unmatched items explain {r['explained']:,.2f} of the difference; unexplained: "
                      f"{r['unexplained']:,.2f}.")
