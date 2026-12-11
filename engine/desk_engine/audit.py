@@ -33,6 +33,11 @@ _URL_QUERY = re.compile(r"(https?://[^\s?#]+)[?#][^\s]*")
 current_request_id: contextvars.ContextVar[str | None] = contextvars.ContextVar("desk_request_id", default=None)
 
 
+# the general ledger (company) the person picked for this request: ``?ledger=<dataset id>`` on any workspace route.
+# analysis.ledger_id reads it, so every report that reads "the" ledger follows the company filter.
+active_ledger: contextvars.ContextVar[str | None] = contextvars.ContextVar("desk_active_ledger", default=None)
+
+
 def new_event_id() -> str:
     return "ev_" + secrets.token_hex(12)
 

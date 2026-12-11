@@ -234,57 +234,147 @@ def doc_rows(docs: list[dict[str, Any]]) -> list[list[Any]]:
             for d in docs]
 
 
-async def sync_connection(engine: Engine, connection: dict[str, Any], *, months: int = 24,
-                          user_id: str | None = None) -> dict[str, Any]:
+async def _fetch_all(client: Any, start: date, today: date, errors: dict[str, str], prefix: str = "") -> dict[str, Any]:
+    """Everything one ledger offers, each part on its own so one failure leaves the others. ``errors`` collects the
+    messages (keys start with ``prefix``)."""
+    data: dict[str, Any] = {}
+    steps: list[tuple[str, Any]] = [
+        ("profit_and_loss", lambda: client.profit_and_loss(start, today)),
+        ("balance_sheet", lambda: client.balance_sheet(today)),
+        ("invoices", lambda: client.invoices(open_only=False)),
+        ("bills", lambda: client.bills(open_only=False))]
+    for kind, call in steps:
+        try:
+            got = await call()
+            data[kind] = add_net_profit(got) if kind == "profit_and_loss" else got
+        except UpstreamError as exc:
+            errors[prefix + kind] = exc.message
+    if hasattr(client, "journal_lines"):
+        try:
+            data["general_ledger"] = await client.journal_lines(start, today)
+        except UpstreamError as exc:
+            errors[prefix + "general_ledger"] = exc.message
+        except Exception as exc:  # noqa: BLE001 - the journal lines are optional; the other reports still count
+            log.warning("journal lines could not be read", exc_info=True)
+            errors[prefix + "general_ledger"] = f"the journal lines could not be read ({type(exc).__name__})"
+    return data
+
+
+def _store(engine: Engine, ws_id: str, *, label: str, source: str, ref: dict[str, Any], data: dict[str, Any],
+           user_id: str | None) -> dict[str, str]:
+    """Writes one ledger's datasets, named ``<label> · Profit and loss`` and so on."""
     from ..data.store import upsert_named
 
+    out: dict[str, str] = {}
+
+    def put(kind: str, name: str, columns: list[dict[str, str]], rows: list[list[Any]], extra: dict[str, Any] | None = None) -> None:
+        ds = upsert_named(engine, ws_id, name=f"{label} · {name}", source=source, source_ref=ref | (extra or {}),
+                          columns=columns, rows=rows, created_by=user_id)
+        out[kind] = ds["id"]
+
+    if "profit_and_loss" in data:
+        put("profit_and_loss", "Profit and loss", PL_COLUMNS,
+            [[r["period"], r["section"], r["account"], r["amount"]] for r in data["profit_and_loss"]])
+    if "balance_sheet" in data:
+        put("balance_sheet", "Balance sheet", BS_COLUMNS,
+            [[r["as_of"], r["section"], r["group"], r["account"], r["amount"]] for r in data["balance_sheet"]])
+    for kind, party in (("invoices", "Customer"), ("bills", "Vendor")):
+        if kind in data:
+            put(kind, kind.title(), doc_columns(party), doc_rows(with_aging(data[kind])))
+    if "general_ledger" in data:
+        put("general_ledger", "General ledger", GL_COLUMNS, gl_rows(data["general_ledger"]), {"kind": "general_ledger"})
+    return out
+
+
+def _consolidate(parts: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
+    """The companies of one database as a single ledger: profit and loss and balance sheet lines of the same account
+    add up, documents and journal lines are listed together (an entry's name carries its company so two companies'
+    ``INV/2026/0001`` stay two entries). Nothing is eliminated between group companies: inter-company balances stay."""
+    out: dict[str, Any] = {}
+    for kind, keys in (("profit_and_loss", ("period", "section", "account")),
+                       ("balance_sheet", ("as_of", "section", "group", "account"))):
+        sums: dict[tuple[Any, ...], float] = {}
+        seen = False
+        for _, data in parts:
+            for r in data.get(kind, []):
+                seen = True
+                k = tuple(r[x] for x in keys)
+                sums[k] = sums.get(k, 0.0) + float(r["amount"])
+        if seen:
+            lines = [dict(zip(keys, k, strict=True), amount=round(v, 2)) for k, v in sums.items()]
+            out[kind] = lines
+    for kind in ("invoices", "bills"):
+        if any(kind in d for _, d in parts):
+            out[kind] = [{**r, "number": f"{name}: {r.get('number')}"} for name, d in parts for r in d.get(kind, [])]
+    if any("general_ledger" in d for _, d in parts):
+        out["general_ledger"] = [{**ln, "entry": f"{name}: {ln.get('entry')}"}
+                                 for name, d in parts for ln in d.get("general_ledger", [])]
+    return out
+
+
+async def _sync_odoo_companies(engine: Engine, connection: dict[str, Any], client: Any, companies: list[dict[str, Any]],
+                               *, start: date, today: date, user_id: str | None) -> dict[str, Any]:
+    """Every company the Odoo user may open becomes its own ledger (``Odoo: <company>``), plus ``Odoo: All companies``
+    that adds them up. Each is a dataset set of its own, so the company filter is simply the choice of ledger."""
+    from .odoo import OdooClient
+
+    ws_id = connection["workspace_id"]
+    ref = {"connection_id": connection["id"], "provider": connection["provider"]}
+    results: dict[str, Any] = {}
+    errors: dict[str, str] = {}
+    parts: list[tuple[str, dict[str, Any]]] = []
+    for c in companies:
+        sub = OdooClient(engine, connection, company_id=c["id"])
+        sub_errors: dict[str, str] = {}
+        data = await _fetch_all(sub, start, today, sub_errors)
+        for k, v in sub_errors.items():
+            errors[f"{c['name']}: {k}"] = v
+        if not data:
+            continue
+        label = f"Odoo: {c['name']}"
+        for kind, did in _store(engine, ws_id, label=label, source=connection["provider"],
+                                ref=ref | {"company_id": c["id"], "company": c["name"]}, data=data,
+                                user_id=user_id).items():
+            results[f"{c['name']} / {kind}"] = did
+        parts.append((c["name"], data))
+    if len(parts) > 1:
+        for kind, did in _store(engine, ws_id, label="Odoo: All companies", source=connection["provider"],
+                                ref=ref | {"company": "All companies", "companies": [n for n, _ in parts]},
+                                data=_consolidate(parts), user_id=user_id).items():
+            results[f"All companies / {kind}"] = did
+    status = "connected" if results else "error"
+    engine.db.update("connections", connection["id"], {
+        "last_sync_at": now(), "status": status,
+        "last_error": "; ".join(f"{k}: {v}" for k, v in errors.items()) or None}, workspace_id=ws_id)
+    return {"datasets": results, "errors": errors}
+
+
+async def sync_connection(engine: Engine, connection: dict[str, Any], *, months: int = 24,
+                          user_id: str | None = None) -> dict[str, Any]:
     if is_push(connection):
         raise Invalid("This connection receives data from your system (push); there is nothing to fetch.")
     client = client_for(engine, connection)
     ws_id = connection["workspace_id"]
     today = date.today()
     start = add_months(month_start(today), -(months - 1))
+    if connection["provider"] == "odoo" and loads(connection["config"], {}).get("scope") != "one":
+        # no company id was chosen when connecting: read every company this Odoo user can open
+        info = await client.company()  # type: ignore[attr-defined]
+        companies = info.get("companies") or []
+        cfg = loads(connection["config"], {})
+        if cfg.get("companies") != companies:
+            from ..db import dumps
+
+            engine.db.update("connections", connection["id"], {"config": dumps(cfg | {"companies": companies})},
+                             workspace_id=ws_id)
+        if len(companies) > 1:
+            return await _sync_odoo_companies(engine, connection, client, companies, start=start, today=today,
+                                              user_id=user_id)
     label = connection["label"]
     ref = {"connection_id": connection["id"], "provider": connection["provider"]}
-    results: dict[str, Any] = {}
     errors: dict[str, str] = {}
-    try:
-        pl = add_net_profit(await client.profit_and_loss(start, today))
-        ds = upsert_named(engine, ws_id, name=f"{label} · Profit and loss", source=connection["provider"],
-                          source_ref=ref, columns=PL_COLUMNS,
-                          rows=[[r["period"], r["section"], r["account"], r["amount"]] for r in pl], created_by=user_id)
-        results["profit_and_loss"] = ds["id"]
-    except UpstreamError as exc:
-        errors["profit_and_loss"] = exc.message
-    try:
-        bs = await client.balance_sheet(today)
-        ds = upsert_named(engine, ws_id, name=f"{label} · Balance sheet", source=connection["provider"],
-                          source_ref=ref, columns=BS_COLUMNS,
-                          rows=[[r["as_of"], r["section"], r["group"], r["account"], r["amount"]] for r in bs],
-                          created_by=user_id)
-        results["balance_sheet"] = ds["id"]
-    except UpstreamError as exc:
-        errors["balance_sheet"] = exc.message
-    for kind, party, fetch in (("invoices", "Customer", client.invoices), ("bills", "Vendor", client.bills)):
-        try:
-            docs = with_aging(await fetch(open_only=False))
-            ds = upsert_named(engine, ws_id, name=f"{label} · {kind.title()}", source=connection["provider"],
-                              source_ref=ref, columns=doc_columns(party), rows=doc_rows(docs), created_by=user_id)
-            results[kind] = ds["id"]
-        except UpstreamError as exc:
-            errors[kind] = exc.message
-    if hasattr(client, "journal_lines"):
-        try:
-            gl = await client.journal_lines(start, today)  # type: ignore[attr-defined]
-            ds = upsert_named(engine, ws_id, name=f"{label} · General ledger", source=connection["provider"],
-                              source_ref=ref | {"kind": "general_ledger"}, columns=GL_COLUMNS, rows=gl_rows(gl),
-                              created_by=user_id)
-            results["general_ledger"] = ds["id"]
-        except UpstreamError as exc:
-            errors["general_ledger"] = exc.message
-        except Exception as exc:  # noqa: BLE001 - the journal lines are optional; the other reports still count
-            log.warning("journal lines from %s could not be read", connection["provider"], exc_info=True)
-            errors["general_ledger"] = f"the journal lines could not be read ({type(exc).__name__})"
+    data = await _fetch_all(client, start, today, errors)
+    results = _store(engine, ws_id, label=label, source=connection["provider"], ref=ref, data=data, user_id=user_id)
     status = "connected" if results else "error"
     engine.db.update("connections", connection["id"], {
         "last_sync_at": now(), "status": status,

@@ -19,6 +19,19 @@ async def scorecard(ctx: Ctx) -> dict[str, Any]:
     return await ctx.engine.analysis.scorecard(ctx.ws_id, q.get("month") or None, q.get("ledger") or None)
 
 
+@router.get("/api/w/{ws}/ledgers", role="viewer")
+async def ledgers(ctx: Ctx) -> dict[str, Any]:
+    """The general ledgers of this workspace: one per company of a connected accounting system, a file you imported,
+    and for a multi-company Odoo the one that adds its companies up. The company filter of the app chooses among
+    them (``?ledger=<id>`` on every report)."""
+    rows = ctx.engine.costcentres.ledgers(ctx.ws_id)
+    try:
+        default = ctx.engine.analysis.ledger_id(ctx.ws_id) if rows else None
+    except Invalid:
+        default = None
+    return {"ledgers": rows, "default": default}
+
+
 class LedgerIn(BaseModel):
     dataset_id: str = Field(min_length=1, max_length=40)
 

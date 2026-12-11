@@ -109,6 +109,11 @@ Odoo connects with an API key rather than an OAuth app, so nothing needs to be r
    database name if the server hosts several databases, and the company id if the database has several companies.
    For Odoo 17 and 18, also enter the user's login.
 
+**Several companies.** Leave *Company id* empty and every company the API user may open is synced, each into its own
+general ledger (`Odoo: <company>`), plus `Odoo: All companies`, the sum of them with no inter-company elimination.
+Choose the company with the *Company* picker in the side bar; it applies to all reports. Enter a company id to
+connect that one company only. Each company's chart of accounts is its own, so confirm account roles per ledger.
+
 Odoo 19 and later are reached through the JSON-2 API. Odoo 17 and 18 are reached through JSON-RPC, which Odoo
 deprecated in version 19 and plans to remove. The connector picks the API automatically. Details and the account
 mapping are in [ACCOUNTING_API.md](ACCOUNTING_API.md#odoo).

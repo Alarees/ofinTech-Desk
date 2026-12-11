@@ -1,0 +1,156 @@
+"""An Odoo database with several companies: every company the API user can open becomes a ledger of its own, plus
+one that adds them up; the company filter (``?ledger=``) reaches every report; the overview answers for any span of
+days or from the start of the ledger up to a date."""
+
+from __future__ import annotations
+
+import json
+import time
+import unittest
+from datetime import date, timedelta
+from urllib.parse import urlsplit
+
+import httpx2 as httpx
+
+from .helpers import Harness
+from .test_odoo_open import OdooJson2, _match
+
+BASE = "https://group.example.com"
+ACCOUNTS = {1: ("400000", "Product Sales", "income"), 2: ("600000", "Office Expenses", "expense"),
+            6: ("101401", "Bank", "asset_cash"), 7: ("121000", "Account Receivable", "asset_receivable"),
+            8: ("110000", "Share Capital", "equity")}
+COMPANIES = {1: "Acme Inc", 2: "Beta Ltd"}
+LAST_MONTH_END = date.today().replace(day=1) - timedelta(days=1)
+JAN = LAST_MONTH_END.replace(day=10).isoformat()
+LATE = LAST_MONTH_END.replace(day=20).isoformat()
+LINES = [  # company, date, account, balance (debit − credit)
+    (1, JAN, 7, 10000.0), (1, JAN, 1, -10000.0), (1, LATE, 2, 1500.0), (1, LATE, 6, -1500.0),
+    (1, JAN, 6, 50000.0), (1, JAN, 8, -50000.0),
+    (2, JAN, 7, 4000.0), (2, JAN, 1, -4000.0), (2, LATE, 2, 500.0), (2, LATE, 6, -500.0),
+    (2, JAN, 6, 2000.0), (2, JAN, 8, -2000.0)]
+
+
+def _rec(i: int, line: tuple[int, str, int, float]) -> dict:
+    comp, d, acc, bal = line
+    return {"id": i + 1, "company_id": comp, "date": d, "account_id": acc, "balance": bal, "parent_state": "posted"}
+
+
+class TwoCompanies:
+    key = OdooJson2().key
+
+    def __init__(self, allowed: tuple[int, ...] = (1, 2)) -> None:
+        self.allowed = allowed
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.headers.get("authorization") != f"bearer {self.key}":
+            return httpx.Response(401, json="Invalid apikey")
+        _, _, _, model, method = urlsplit(str(request.url)).path.split("/")
+        body = json.loads(request.content)
+        domain = body.get("domain", [])
+        if method == "context_get":
+            return httpx.Response(200, json={"lang": "en_US"})
+        if method == "search_read":
+            if model == "res.company":
+                return httpx.Response(200, json=[{"id": c, "name": COMPANIES[c], "currency_id": [1, "USD"]}
+                                                 for c in self.allowed])
+            if model == "account.account":
+                return httpx.Response(200, json=[{"id": i, "code": c, "name": n, "account_type": t}
+                                                 for i, (c, n, t) in ACCOUNTS.items()])
+            if model == "account.move.line":
+                rows = [_rec(i, ln) for i, ln in enumerate(LINES)]
+                return httpx.Response(200, json=[
+                    r | {"account_id": [r["account_id"], ACCOUNTS[r["account_id"]][1]], "move_id": [r["id"], f"M/{r['id']}"],
+                         "move_name": f"M/{r['id']}", "journal_id": [1, "Misc"], "name": "line",
+                         "debit": max(r["balance"], 0.0), "credit": max(-r["balance"], 0.0), "partner_id": False,
+                         "analytic_distribution": False}
+                    for r in rows if _match(r, domain)][body.get("offset", 0):][:body.get("limit", 80)])
+            return httpx.Response(200, json=[])
+        if method == "formatted_read_group":
+            sums: dict[int, float] = {}
+            for r in (_rec(i, ln) for i, ln in enumerate(LINES)):
+                if _match(r, domain):
+                    sums[r["account_id"]] = sums.get(r["account_id"], 0.0) + r["balance"]
+            return httpx.Response(200, json=[{"account_id": [a, ACCOUNTS[a][1]], "balance:sum": v} for a, v in sums.items()])
+        return httpx.Response(404, json=f"{model}.{method} not found")
+
+
+class MoreThanOneCompany(unittest.TestCase):
+    def setUp(self) -> None:
+        self.h = Harness()
+        self.addCleanup(self.h.close)
+        self.ws = self.h.setup_workspace(with_model=False)
+        self.h.router.add("POST", BASE + "/", TwoCompanies())
+
+    def connect(self, **extra) -> dict:
+        return self.h.api("POST", f"/api/w/{self.ws}/connections/odoo",
+                          json={"base_url": BASE, "api_key": TwoCompanies.key} | extra)
+
+    def datasets(self, expected: int) -> dict[str, dict]:
+        for _ in range(400):
+            ds = {d["name"]: d for d in self.h.api("GET", f"/api/w/{self.ws}/datasets")}
+            if len(ds) >= expected:
+                return ds
+            time.sleep(0.05)
+        self.fail(f"only {len(ds)} datasets: {sorted(ds)}")
+
+    def rows(self, ds: dict[str, dict], name: str) -> list:
+        return self.h.api("GET", f"/api/w/{self.ws}/datasets/{ds[name]['id']}")["rows"]
+
+    def test_every_company_is_a_ledger_and_one_adds_them_up(self) -> None:
+        self.connect()
+        ds = self.datasets(15)
+        for name in ("Acme Inc", "Beta Ltd", "All companies"):
+            self.assertIn(f"Odoo: {name} · General ledger", ds)
+        revenue = {name: sum(-(r[6] - r[7]) if False else r[7] - r[6] for r in self.rows(ds, f"Odoo: {name} · General ledger")
+                             if r[3] == "400000") for name in ("Acme Inc", "Beta Ltd", "All companies")}
+        self.assertEqual(revenue, {"Acme Inc": 10000.0, "Beta Ltd": 4000.0, "All companies": 14000.0})
+        entries = {r[1] for r in self.rows(ds, "Odoo: All companies · General ledger")}
+        self.assertTrue(any(e.startswith("Acme Inc: ") for e in entries) and any(e.startswith("Beta Ltd: ") for e in entries))
+        pl = {(r[1], r[2]): r[3] for r in self.rows(ds, "Odoo: All companies · Profit and loss") if r[0][:7] == JAN[:7]}
+        self.assertEqual(pl[("Income", "400000 Product Sales")], 14000.0)
+
+    def test_a_company_id_limits_the_connection_to_that_company(self) -> None:
+        conn = self.connect(company_id=2)
+        self.assertEqual(conn["config"]["scope"], "one")
+        ds = self.datasets(5)
+        time.sleep(0.5)
+        self.assertEqual({n.split(" · ")[0] for n in self.datasets(5)}, {"Odoo: Beta Ltd"})
+        self.assertEqual(len(ds), 5)
+
+    def test_the_company_filter_reaches_the_overview_and_the_drill_down(self) -> None:
+        self.connect()
+        ds = self.datasets(15)
+        ids = {n.split(" · ")[0]: d["id"] for n, d in ds.items() if n.endswith("General ledger")}
+        revenue = {}
+        for name, did in ids.items():
+            ov = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}")
+            self.assertEqual(ov["ledger"]["name"], f"{name} · General ledger")
+            revenue[name] = ov["headline"]["revenue"]["ytd"] if False else sum(
+                v for v in ov["headline"]["revenue"]["series"] if v)
+        self.assertEqual(revenue, {"Odoo: Acme Inc": 10000.0, "Odoo: Beta Ltd": 4000.0, "Odoo: All companies": 14000.0})
+        # the reports that are not given a ledger id by name follow ?ledger= all the same
+        seen = {}
+        for name, did in ids.items():
+            st = self.h.api("GET", f"/api/w/{self.ws}/overview/statements?ledger={did}")
+            seen[name] = st["ledger"]["name"]
+        self.assertEqual(seen, {n: f"{n} · General ledger" for n in ids})
+
+    def test_a_span_of_days_and_from_the_start(self) -> None:
+        self.connect()
+        ds = self.datasets(15)
+        did = ds["Odoo: All companies · General ledger"]["id"]
+        every = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&to={LAST_MONTH_END.isoformat()}")["period"]
+        self.assertEqual((every["values"]["revenue"], every["values"]["expenses"], every["values"]["net_profit"]),
+                         (14000.0, 2000.0, 12000.0))
+        self.assertEqual(every["from"], JAN)            # no ?from=: from the first line of the ledger
+        early = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&from={JAN}&to={JAN}")["period"]
+        self.assertEqual((early["values"]["revenue"], early["values"]["expenses"]), (14000.0, 0.0))
+        late = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&from={LATE}&to={LATE}")["period"]
+        self.assertEqual((late["values"]["revenue"], late["values"]["expenses"]), (0.0, 2000.0))
+        self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&from=2026-13-01", expect=422)
+        self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&from={LATE}&to={JAN}", expect=422)
+        self.assertIsNone(self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}")["period"])
+
+
+if __name__ == "__main__":
+    unittest.main()

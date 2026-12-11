@@ -37,6 +37,11 @@ class Analysis:
             if dataset_id not in {x["id"] for x in ledgers}:
                 raise NotFound("That general ledger was not found.")
             return dataset_id
+        from ..audit import active_ledger
+
+        picked = active_ledger.get()  # the company filter of this request; an unknown id is ignored
+        if picked and picked in {x["id"] for x in ledgers}:
+            return picked
         row = self.engine.db.one("SELECT dataset_id FROM analysis_settings WHERE workspace_id = ?", (ws_id,))
         if row and row["dataset_id"] in {x["id"] for x in ledgers}:
             return row["dataset_id"]

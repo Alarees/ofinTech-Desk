@@ -17,7 +17,8 @@ router = Router()
 SAFE_CONFIG_KEYS = {"realm_id", "environment", "organization_id", "organizations", "api_domain", "tenant_id",
                     "tenant_name", "tenants", "email", "scopes", "bot_username", "mode", "phone_number_id",
                     "display_number", "template_name", "template_language", "company", "base_url",
-                    "include_other_sources", "kb_id", "kb_name", "send", "database", "username", "api", "company_id", "companies"}
+                    "include_other_sources", "kb_id", "kb_name", "send", "database", "username", "api", "company_id", "companies",
+                    "scope"}
 
 
 def _out(ctx: Ctx, row: dict[str, Any]) -> dict[str, Any]:
@@ -246,6 +247,9 @@ async def connect_odoo(ctx: Ctx) -> dict[str, Any]:
     info = await client.company()  # proves the URL, key and access rights
     config = {"base_url": url, "database": client.database, "username": client.username, "api": client.api,
               "company_id": b.company_id or info["id"], "companies": info["companies"],
+              # a company id typed in the form limits the connection to that company; left empty it reads every
+              # company the Odoo user can open, each as a ledger of its own (connectors/accounting.py)
+              "scope": "one" if b.company_id else "all",
               "company": {"name": info["name"], "currency": info.get("currency")}}
     label = f"Odoo: {info['name']}"
     cid = _save_key_connection(ctx, provider="odoo", label=label, config=config, secret={"api_key": b.api_key.strip()},

@@ -19,8 +19,8 @@ from typing import TYPE_CHECKING, Any
 from ..db import loads
 from ..errors import Invalid, NotFound
 from .kpis import Evaluator
-from .ledger import Ledger
-from .roles import PL_ROLES, account_key
+from .ledger import Ledger, month_of
+from .roles import INCOME_ROLES, PL_ROLES, account_key
 from .runway import cash_runway
 from .service import today as service_today
 
@@ -121,8 +121,40 @@ class Overview:
         return sum(led.value(name, m) or 0.0 for m in months)
 
     # -- the overview ----------------------------------------------------------------------------------------------------
+    def period(self, led: Ledger, date_from: str | None, date_to: str | None) -> dict[str, Any]:
+        """The measures over any span of days: ``date_from`` defaults to the first line of the ledger (everything
+        from the start up to ``date_to``) and ``date_to`` to the last line. Profit and loss figures add up the ledger
+        lines of the span with the account roles of the monthly overview; cash, receivables and payables are the
+        balances at the end of the month that holds ``date_to`` (the ledger keeps balances month by month)."""
+        if not led.first_date or not led.last_date:
+            raise Invalid("The general ledger has no dated lines yet.", code="no_ledger")
+        lo, hi = date_from or led.first_date, date_to or led.last_date
+        if lo > hi:
+            raise Invalid("The start date is after the end date.")
+        sums: dict[str, float] = {r: 0.0 for r in PL_ROLES}
+        used = 0
+        for ln in led.lines:
+            if not lo <= ln["date"] <= hi:
+                continue
+            role = led.role_of(ln)
+            if role in PL_ROLES:
+                amt = ln["debit"] - ln["credit"]
+                sums[role] += -amt if role in INCOME_ROLES else amt
+                used += 1
+        gross = sums["revenue"] - sums["cogs"]
+        operating = gross - sums["payroll"] - sums["opex"] - sums["depreciation"]
+        net = operating + sums["other_income"] - sums["other_expense"] - sums["interest"] - sums["tax"]
+        values = {**sums, "gross_profit": gross, "operating_profit": operating, "net_profit": net,
+                  "expenses": sum(sums[r] for r in EXPENSE_ROLES)}
+        stock_month = month_of(hi) if month_of(hi) in led.months else led.months[-1]
+        stock = {k: _r(led.value(k, stock_month)) for k in ("cash", "receivables", "payables")}
+        return {"from": lo, "to": hi, "lines": used, "values": {k: _r(v) for k, v in values.items()},
+                "stock": stock, "stock_month": stock_month,
+                "covers": {"first_date": led.first_date, "last_date": led.last_date}}
+
     def overview(self, ws_id: str, workspace: dict[str, Any], month: str | None = None,
-                 dataset_id: str | None = None) -> dict[str, Any]:
+                 dataset_id: str | None = None, date_from: str | None = None,
+                 date_to: str | None = None) -> dict[str, Any]:
         ev, meta, i = self._load(ws_id, month, dataset_id)
         led = ev.ledger
         months = led.months
@@ -178,6 +210,8 @@ class Overview:
             "risks": risks, "insights": insights, "decisions": decisions,
             # how long the cash lasts at the recent rate, and the month it runs out in (analysis/runway.py)
             "runway": cash_runway(led, m),
+            # only when a date range or "from the start" was asked for (?from=&to=)
+            "period": self.period(led, date_from, date_to) if (date_from or date_to) else None,
         }
 
     def _health(self, cards: list[dict[str, Any]], headline: dict[str, Any], by_id: dict[str, Any]) -> dict[str, Any]:
@@ -309,9 +343,10 @@ class Overview:
         return out
 
     async def get(self, ws_id: str, workspace: dict[str, Any], month: str | None = None,
-                  dataset_id: str | None = None) -> dict[str, Any]:
+                  dataset_id: str | None = None, date_from: str | None = None,
+                  date_to: str | None = None) -> dict[str, Any]:
         """The overview plus the decisions that need the cost-centre reports (budgets running out early)."""
-        ov = await asyncio.to_thread(self.overview, ws_id, workspace, month, dataset_id)
+        ov = await asyncio.to_thread(self.overview, ws_id, workspace, month, dataset_id, date_from, date_to)
         today = service_today()
         try:
             summaries = await self.engine.costcentres.summaries(ws_id)

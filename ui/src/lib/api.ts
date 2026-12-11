@@ -1,6 +1,8 @@
 // API client. In the desktop app the preload script exposes `window.desk` with the per-launch
 // token of the local engine; on the Team Server the session cookie is used instead.
 
+import { withLedger } from "./ledger";
+
 export type DeskBridge = {
   token?: string;
   version?: string;
@@ -82,6 +84,7 @@ let reauthHandler: (() => Promise<boolean>) | null = null;
 export function setReauthHandler(fn: (() => Promise<boolean>) | null): void { reauthHandler = fn; }
 
 export async function api<T = any>(method: string, path: string, body?: unknown, retried = false): Promise<T> {
+  if (method === "GET") path = withLedger(path);   // the company filter reaches every report
   let resp: Response;
   try {
     resp = await fetch(path, {

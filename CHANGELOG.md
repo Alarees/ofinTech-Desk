@@ -7,6 +7,19 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Odoo with several companies.** Leave *Company id* empty when connecting and every company the Odoo user can open
+  is read, each as a general ledger of its own (`Odoo: <company>`), plus `Odoo: All companies`, which adds them up
+  (entries carry their company's name; nothing is eliminated between group companies). A company id typed in the form
+  still limits the connection to that company.
+- **A company filter for every report.** When the workspace has more than one ledger, a *Company* picker under the
+  workspace switcher chooses the ledger; the app sends it as `?ledger=<id>` and the engine reads it for every report
+  that reads "the" ledger (overview and its drill-down, statements, review, analysis, close).
+  `GET /api/w/{ws}/ledgers` lists the choices.
+- **Overview over any span of days.** *Period* offers the reporting month, *from the start of the ledger to a date*,
+  or *a custom range*. `GET /api/w/{ws}/overview?from=YYYY-MM-DD&to=YYYY-MM-DD` returns a `period` block (profit and
+  loss figures over the days; cash, receivables and payables at the end of the month that holds `to`). `from` alone is
+  not needed: `to` only means from the first ledger line.
+
 - **Bank reconciliation matches one movement against several, for batch receipts and payment runs.** After the
   one-to-one passes, `reconcile` searches bounded subsets in both directions (`one_bank_to_many_book` and
   `one_book_to_many_bank`) inside the date window, and reports each group with its lines, its party and its

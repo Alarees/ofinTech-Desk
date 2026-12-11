@@ -24,9 +24,21 @@ def _month(ctx: Ctx) -> str | None:
     return m
 
 
+def _day(ctx: Ctx, name: str) -> str | None:
+    import re
+
+    d = ctx.request.query_params.get(name) or None
+    if d is not None and not re.match(r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$", d):
+        raise Invalid(f"{name} is a date written YYYY-MM-DD.")
+    return d
+
+
 @router.get("/api/w/{ws}/overview", role="viewer")
 async def overview(ctx: Ctx) -> dict[str, Any]:
-    return await ctx.engine.overview.get(ctx.ws_id, ctx.workspace, _month(ctx), ctx.request.query_params.get("ledger") or None)
+    """``?month=`` the reporting month, ``?ledger=`` the company, and optionally ``?from=`` and/or ``?to=`` (days):
+    the figures of that span in ``period`` (no ``from`` means from the start of the ledger)."""
+    return await ctx.engine.overview.get(ctx.ws_id, ctx.workspace, _month(ctx), ctx.request.query_params.get("ledger") or None,
+                                         _day(ctx, "from"), _day(ctx, "to"))
 
 
 @router.get("/api/w/{ws}/review", role="viewer")

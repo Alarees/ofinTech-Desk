@@ -27,6 +27,7 @@ import { InboxPage } from "./pages/Inbox";
 import { ConnectionsPage } from "./pages/Connections";
 import { SettingsPage } from "./pages/Settings";
 import { OverviewPage } from "./pages/Overview";
+import { CompanyPicker, LedgerBoundary } from "./components/CompanyPicker";
 import { FinancePage } from "./pages/Finance";
 import { LedgerPage } from "./pages/Ledger";
 import { OversightPage } from "./pages/Oversight";
@@ -430,6 +431,7 @@ function App(): ReactNode {
               <option value="__new">{tr("+ New workspace…")}</option>
             </select>
           </div>
+          <CompanyPicker ws={ws} />
           <div className="view-switch" role="tablist" aria-label={tr("View")}>
             {VIEWS.map(([v, label, title]) => (
               <button key={v} role="tab" aria-selected={view === v} title={tr(title)} onClick={() => selectView(v)}>{tr(label)}</button>
@@ -451,7 +453,7 @@ function App(): ReactNode {
           </nav>
           <div className="rail-foot">{session.user.name}, {ws.role}<br />{tr("Version")}{" "}{session.version}</div>
         </aside>
-        <main className="main" id="main">{page}</main>
+        <main className="main" id="main"><LedgerBoundary ws={ws}>{page}</LedgerBoundary></main>
       </div>
     </AppCtx.Provider>
   );

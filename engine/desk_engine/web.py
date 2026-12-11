@@ -165,13 +165,14 @@ class Router:
 
         def decorator(fn: Handler) -> Handler:
             async def endpoint(request: Request) -> Response:
-                from .audit import current_request_id, new_request_id
+                from .audit import active_ledger, current_request_id, new_request_id
 
                 engine: Engine = request.app.state.engine
                 started = time.perf_counter()
                 request_id = new_request_id()
                 request.state.request_id = request_id
                 reset = current_request_id.set(request_id)
+                reset_ledger = active_ledger.set(request.query_params.get("ledger") or None)
                 user = None
                 try:
                     user = authenticate(engine, request) if auth else optional_user(engine, request)
@@ -201,6 +202,7 @@ class Router:
                                          "The details are in the engine log."}, status_code=500)
                 finally:
                     current_request_id.reset(reset)
+                    active_ledger.reset(reset_ledger)
                 if isinstance(result, Response):
                     resp = result
                 elif result is None:

@@ -2075,5 +2075,13 @@ const d: Record<string, string> = {
   "Blocked while data is kept inside the organization.": "Bloqu? tant que les donn?es restent au sein de l?organisation.",
   "Turn off cloud vision": "D?sactiver la vision cloud",
   "Allow cloud vision": "Autoriser la vision cloud",
+  "Company": "Société",
+  "From the start of the ledger to a date": "Du début du grand livre à une date",
+  "Custom range": "Plage personnalisée",
+  "Up to": "Jusqu’au",
+  "Selected period": "Période sélectionnée",
+  "Figures from {0} to {1}": "Chiffres du {0} au {1}",
+  "{0} ledger lines.": "{0} lignes du grand livre.",
+  "Cash, receivables and payables are balances at the end of {0}.": "La trésorerie, les créances et les dettes sont des soldes à la fin de {0}.",
 };
 export default d;

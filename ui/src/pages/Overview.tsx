@@ -176,6 +176,83 @@ function Spark({ values }: { values: (number | null)[] }): ReactNode {
   );
 }
 
+// ---- period: the whole month, everything from the start up to a date, or any span of days ----------------------------
+function monthStart(m: string): string { return `${m}-01`; }
+function monthEnd(m: string): string {
+  const [y, mo] = m.split("-").map(Number);
+  return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+}
+type PeriodQuery = { mode: "" | "start" | "range"; from: string; to: string };
+function periodQuery(m: string | null): PeriodQuery {
+  const q = query();
+  const mode = q.get("pmode") === "start" ? "start" : q.get("pmode") === "range" ? "range" : "";
+  const base = m || "";
+  return { mode, from: q.get("pfrom") || (base ? monthStart(base) : ""), to: q.get("pto") || (base ? monthEnd(base) : "") };
+}
+/** The part of the overview request that asks for a span: ``to`` only means "from the start of the ledger". */
+function periodParams(p: PeriodQuery): string {
+  if (p.mode === "start" && p.to) return `to=${p.to}`;
+  if (p.mode === "range" && p.from && p.to) return `from=${p.from}&to=${p.to}`;
+  return "";
+}
+
+function PeriodFilter({ p, month, first, last }: { p: PeriodQuery; month: string; first: string | null; last: string | null }): ReactNode {
+  const apply = (next: Partial<PeriodQuery>) => {
+    const n = { ...p, ...next };
+    const extra: Record<string, string> = {};
+    if (n.mode) { extra.pmode = n.mode; extra.pto = n.to; if (n.mode === "range") extra.pfrom = n.from; }
+    go(withMonth("overview", month, extra));
+  };
+  const bounds = { min: first || undefined, max: last || undefined };
+  return (
+    <section className="section" aria-label={tr("Period")}>
+      <div className="row" style={{ flexWrap: "wrap", gap: 12, alignItems: "end" }}>
+        <label>
+          <span className="small muted">{tr("Period")}</span><br />
+          <select className="select" style={{ width: "auto" }} value={p.mode}
+            onChange={(e) => apply({ mode: e.target.value as PeriodQuery["mode"], from: monthStart(month), to: monthEnd(month) })}>
+            <option value="">{tr("Reporting month")}</option>
+            <option value="start">{tr("From the start of the ledger to a date")}</option>
+            <option value="range">{tr("Custom range")}</option>
+          </select>
+        </label>
+        {p.mode === "range" && <label>
+          <span className="small muted">{tr("From")}</span><br />
+          <input className="input" type="date" value={p.from} {...bounds} onChange={(e) => e.target.value && apply({ from: e.target.value })} />
+        </label>}
+        {p.mode !== "" && <label>
+          <span className="small muted">{tr("Up to")}</span><br />
+          <input className="input" type="date" value={p.to} {...bounds} onChange={(e) => e.target.value && apply({ to: e.target.value })} />
+        </label>}
+      </div>
+    </section>
+  );
+}
+
+function PeriodSummary({ period, cur, prov }: { period: any; cur: string; prov: string }): ReactNode {
+  const v = period.values;
+  const tiles: [string, number | null][] = [["revenue", v.revenue], ["expenses", v.expenses], ["gross_profit", v.gross_profit],
+    ["operating_profit", v.operating_profit], ["net_profit", v.net_profit]];
+  const stock: [string, number | null][] = [["cash", period.stock.cash], ["receivables", period.stock.receivables], ["payables", period.stock.payables]];
+  return (
+    <section className="section" aria-label={tr("Selected period")}>
+      <h2>{tr("Figures from {0} to {1}", { 0: fmtDate(period.from), 1: fmtDate(period.to) })}</h2>
+      <p className="small muted">
+        {tr("{0} ledger lines.", { 0: fmtNumber(period.lines, 0) })}{" "}
+        {tr("Cash, receivables and payables are balances at the end of {0}.", { 0: monthName(period.stock_month) })}
+      </p>
+      <div className="exec-tiles">
+        {[...tiles, ...stock].map(([id, value]) => (
+          <div key={id} className="exec-tile">
+            <div className="exec-tile-label">{tr(MEASURE[id])} <Prov kind={prov} small /></div>
+            <div className="exec-tile-value num">{fmtMoney(value, cur)}</div>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 // ---- page ------------------------------------------------------------------------------------------------------------
 export function OverviewPage({ view, arg }: { view?: string; arg?: string }): ReactNode {
   const month = query().get("month");
@@ -190,7 +267,12 @@ export function OverviewPage({ view, arg }: { view?: string; arg?: string }): Re
 
 function Executive({ month }: { month: string | null }): ReactNode {
   const { ws } = useApp();
-  const { data, error, loading, reload } = useLoad<any>(() => get(wsPath(ws, `/overview${month ? `?month=${month}` : ""}`)), [ws.id, month]);
+  const pq = periodQuery(month);
+  const spanParams = periodParams(pq);
+  const { data, error, loading, reload } = useLoad<any>(() => {
+    const qs = [month ? `month=${month}` : "", spanParams].filter(Boolean).join("&");
+    return get(wsPath(ws, `/overview${qs ? `?${qs}` : ""}`));
+  }, [ws.id, month, spanParams]);
   const [ai, setAi] = useState<any>(null);
   const ask = useAction();
   if (loading && !data) return <Loading />;
@@ -267,7 +349,10 @@ function Executive({ month }: { month: string | null }): ReactNode {
   return (
     <div className="page exec">
       <PageHead title={tr("Overview")} sub={tr("{0}, from the general ledger “{1}”. Select any figure to see what is behind it.", { 0: monthName(m), 1: o.ledger.name })}
-        actions={<MonthPicker months={o.months} month={m} onChange={(x) => go(withMonth("overview", x))} />} />
+        actions={<MonthPicker months={o.months} month={m} onChange={(x) => go(withMonth("overview", x, pq.mode ? { pmode: pq.mode, pto: monthEnd(x), ...(pq.mode === "range" ? { pfrom: monthStart(x) } : {}) } : undefined))} />} />
+
+      <PeriodFilter p={pq} month={m} first={o.period?.covers.first_date ?? null} last={o.period?.covers.last_date ?? null} />
+      {o.period && <PeriodSummary period={o.period} cur={cur} prov={prov} />}
 
       {/* 1. financial health */}
       <section className={`health ${h.label || "none"}`} aria-label={tr("Financial health")}>
