@@ -15,6 +15,9 @@ migrations are applied automatically on start-up and are never rewritten once re
   workspace switcher chooses the ledger; the app sends it as `?ledger=<id>` and the engine reads it for every report
   that reads "the" ledger (overview and its drill-down, statements, review, analysis, close).
   `GET /api/w/{ws}/ledgers` lists the choices.
+- **Companies with branches.** When Odoo's company tree has branches under a company, that company also gets
+  `Odoo: <company> + branches`: the company and everything under it, added up. Choose it in the *Company* picker to see
+  the group's analysis; the company on its own stays available.
 - **Overview over any span of days.** *Period* offers the reporting month, *from the start of the ledger to a date*,
   or *a custom range*. `GET /api/w/{ws}/overview?from=YYYY-MM-DD&to=YYYY-MM-DD` returns a `period` block (profit and
   loss figures over the days; cash, receivables and payables at the end of the month that holds `to`). `from` alone is

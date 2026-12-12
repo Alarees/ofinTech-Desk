@@ -51,7 +51,9 @@ class TwoCompanies:
             return httpx.Response(200, json={"lang": "en_US"})
         if method == "search_read":
             if model == "res.company":
-                return httpx.Response(200, json=[{"id": c, "name": COMPANIES[c], "currency_id": [1, "USD"]}
+                # Beta Ltd is a branch of Acme Inc in Odoo's company tree
+                return httpx.Response(200, json=[{"id": c, "name": COMPANIES[c], "currency_id": [1, "USD"],
+                                                  "parent_id": [1, COMPANIES[1]] if c == 2 else False}
                                                  for c in self.allowed])
             if model == "account.account":
                 return httpx.Response(200, json=[{"id": i, "code": c, "name": n, "account_type": t}
@@ -117,9 +119,21 @@ class MoreThanOneCompany(unittest.TestCase):
         self.assertEqual({n.split(" · ")[0] for n in self.datasets(5)}, {"Odoo: Beta Ltd"})
         self.assertEqual(len(ds), 5)
 
+    def test_a_company_with_branches_is_also_a_ledger_with_them_added_up(self) -> None:
+        self.connect()
+        ds = self.datasets(18)
+        group = "Odoo: Acme Inc + branches"
+        self.assertIn(f"{group} · General ledger", ds)
+        revenue = sum(r[7] - r[6] for r in self.rows(ds, f"{group} · General ledger") if r[3] == "400000")
+        self.assertEqual(revenue, 14000.0)   # Acme's 10000 plus its branch Beta's 4000
+        # the branch on its own is not a group, and the top company's own ledger is unchanged
+        self.assertNotIn("Odoo: Beta Ltd + branches · General ledger", ds)
+        own = sum(r[7] - r[6] for r in self.rows(ds, "Odoo: Acme Inc · General ledger") if r[3] == "400000")
+        self.assertEqual(own, 10000.0)
+
     def test_the_company_filter_reaches_the_overview_and_the_drill_down(self) -> None:
         self.connect()
-        ds = self.datasets(15)
+        ds = self.datasets(18)
         ids = {n.split(" · ")[0]: d["id"] for n, d in ds.items() if n.endswith("General ledger")}
         revenue = {}
         for name, did in ids.items():
@@ -127,13 +141,15 @@ class MoreThanOneCompany(unittest.TestCase):
             self.assertEqual(ov["ledger"]["name"], f"{name} · General ledger")
             revenue[name] = ov["headline"]["revenue"]["ytd"] if False else sum(
                 v for v in ov["headline"]["revenue"]["series"] if v)
-        self.assertEqual(revenue, {"Odoo: Acme Inc": 10000.0, "Odoo: Beta Ltd": 4000.0, "Odoo: All companies": 14000.0})
+        self.assertEqual(revenue, {"Odoo: Acme Inc": 10000.0, "Odoo: Beta Ltd": 4000.0,
+                                   "Odoo: Acme Inc + branches": 14000.0, "Odoo: All companies": 14000.0})
         # the reports that are not given a ledger id by name follow ?ledger= all the same
         seen = {}
         for name, did in ids.items():
             st = self.h.api("GET", f"/api/w/{self.ws}/overview/statements?ledger={did}")
             seen[name] = st["ledger"]["name"]
         self.assertEqual(seen, {n: f"{n} · General ledger" for n in ids})
+
 
     def test_a_span_of_days_and_from_the_start(self) -> None:
         self.connect()

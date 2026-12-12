@@ -314,15 +314,17 @@ def _consolidate(parts: list[tuple[str, dict[str, Any]]]) -> dict[str, Any]:
 
 async def _sync_odoo_companies(engine: Engine, connection: dict[str, Any], client: Any, companies: list[dict[str, Any]],
                                *, start: date, today: date, user_id: str | None) -> dict[str, Any]:
-    """Every company the Odoo user may open becomes its own ledger (``Odoo: <company>``), plus ``Odoo: All companies``
-    that adds them up. Each is a dataset set of its own, so the company filter is simply the choice of ledger."""
+    """Every company the Odoo user may open becomes its own ledger (``Odoo: <company>``). A company that has branches
+    (companies below it in Odoo's company tree) also gets ``Odoo: <company> + branches``, the company and everything
+    under it added up, and ``Odoo: All companies`` adds every company up. Each is a dataset set of its own, so the
+    company filter is simply the choice of ledger. Nothing is eliminated between companies of one group."""
     from .odoo import OdooClient
 
     ws_id = connection["workspace_id"]
     ref = {"connection_id": connection["id"], "provider": connection["provider"]}
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
-    parts: list[tuple[str, dict[str, Any]]] = []
+    by_id: dict[int, tuple[str, dict[str, Any]]] = {}
     for c in companies:
         sub = OdooClient(engine, connection, company_id=c["id"])
         sub_errors: dict[str, str] = {}
@@ -336,8 +338,36 @@ async def _sync_odoo_companies(engine: Engine, connection: dict[str, Any], clien
                                 ref=ref | {"company_id": c["id"], "company": c["name"]}, data=data,
                                 user_id=user_id).items():
             results[f"{c['name']} / {kind}"] = did
-        parts.append((c["name"], data))
-    if len(parts) > 1:
+        by_id[c["id"]] = (c["name"], data)
+
+    # the branches of each company: its direct children, their children, and so on
+    below: dict[int, list[int]] = {}
+    for c in companies:
+        if c.get("parent") is not None:
+            below.setdefault(c["parent"], []).append(c["id"])
+
+    def tree(cid: int) -> list[int]:
+        out, todo = [], [cid]
+        while todo:
+            x = todo.pop()
+            if x in by_id and x not in out:
+                out.append(x)
+            todo.extend(below.get(x, []))
+        return out
+
+    for c in companies:
+        if c["id"] not in below:
+            continue  # no branches: its own ledger is already the answer
+        members = [by_id[i] for i in tree(c["id"])]
+        if len(members) < 2:
+            continue
+        names = [n for n, _ in members]
+        for kind, did in _store(engine, ws_id, label=f"Odoo: {c['name']} + branches", source=connection["provider"],
+                                ref=ref | {"company_id": c["id"], "company": c["name"], "group": True, "companies": names},
+                                data=_consolidate(members), user_id=user_id).items():
+            results[f"{c['name']} + branches / {kind}"] = did
+    if len(by_id) > 1:
+        parts = list(by_id.values())
         for kind, did in _store(engine, ws_id, label="Odoo: All companies", source=connection["provider"],
                                 ref=ref | {"company": "All companies", "companies": [n for n, _ in parts]},
                                 data=_consolidate(parts), user_id=user_id).items():

@@ -216,14 +216,17 @@ class OdooClient:
 
     # -- AccountingClient ---------------------------------------------------------------------------------------------
     async def company(self) -> dict[str, Any]:
-        companies = await self.call("res.company", "search_read", domain=[], fields=["name", "currency_id"])
+        companies = await self.call("res.company", "search_read", domain=[], fields=["name", "currency_id", "parent_id"])
         if not companies:
             raise UpstreamError("This Odoo user cannot see any company.")
         chosen = next((c for c in companies if c["id"] == self.company_id), companies[0])
         cur = chosen.get("currency_id")
         return {"name": chosen["name"], "id": chosen["id"],
                 "currency": cur[1] if isinstance(cur, (list, tuple)) else None,
-                "companies": [{"id": c["id"], "name": c["name"]} for c in companies]}
+                # parent: the company this one belongs to in Odoo's company tree (None for a top company)
+                "companies": [{"id": c["id"], "name": c["name"],
+                               "parent": (c.get("parent_id") or [None])[0] if isinstance(c.get("parent_id"), (list, tuple)) else None}
+                              for c in companies]}
 
     async def profit_and_loss(self, start: date, end: date) -> list[dict[str, Any]]:
         accounts = await self._accounts()
