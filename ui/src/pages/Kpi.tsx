@@ -12,17 +12,17 @@ import { N, tr } from "../lib/i18n";
 const AREAS: [string, string][] = [["sales", N("Sales")], ["purchase", N("Purchasing")], ["accounting", N("Accounting")],
   ["inventory", N("Inventory")], ["manufacturing", N("Manufacturing")]];
 const METRIC: Record<string, string> = {
-  quotations_count: N("Quotations"), avg_response_time_hours: N("Time to confirm"), new_customers: N("New customers"),
-  pct_sales_without_invoice: N("Confirmed sales not invoiced"), sales_drafts: N("Drafts"),
-  po_count: N("Purchase orders"), avg_lead_time_hours: N("Time to approve"), purchase_drafts: N("Drafts"),
-  total_invoices: N("Invoices and bills"), vendor_bills: N("Vendor bills"), pct_unposted_invoices: N("Draft share"), avg_confirm_time_hours: N("Time to validate an invoice"), accounting_drafts: N("Drafts"),
-  total_pickings: N("Transfers"), pickings_to_process: N("Transfers to process"), pct_on_time_fulfillment: N("Done on time"), moves_per_day: N("Stock moves per day"),
-  avg_validation_time_hours: N("Time to validate a transfer"), inventory_drafts: N("Drafts"),
-  total_mo: N("Manufacturing orders"), pct_completed_mo: N("Orders completed"), avg_processing_time_hours: N("Time to start"), mo_drafts: N("Drafts"),
+  quotations_count: N("Quotations and orders"), avg_response_time_hours: N("Avg. time to confirm"), new_customers: N("New customers"),
+  pct_sales_without_invoice: N("Share of confirmed sales not invoiced"), sales_drafts: N("Drafts"),
+  po_count: N("Purchase orders"), avg_lead_time_hours: N("Avg. time to approve"), purchase_drafts: N("Drafts"),
+  total_invoices: N("Invoices and bills"), vendor_bills: N("Of which vendor bills"), pct_unposted_invoices: N("Draft share"), avg_confirm_time_hours: N("Avg. time to validate an invoice"), accounting_drafts: N("Drafts"),
+  total_pickings: N("Transfers"), pickings_to_process: N("Transfers to process"), pct_on_time_fulfillment: N("On-time completion rate"), moves_per_day: N("Stock moves per day"),
+  avg_validation_time_hours: N("Avg. time to validate a transfer"), inventory_drafts: N("Drafts"),
+  total_mo: N("Manufacturing orders"), pct_completed_mo: N("Completion rate"), avg_processing_time_hours: N("Avg. time to start"), mo_drafts: N("Drafts"),
 };
 const NOTE: Record<string, string> = {
-  confirm_time_from_order_date: N("Odoo's log of confirmations could not be read, so the time to confirm is counted to the order date."),
-  validate_time_unknown: N("Odoo's log of validations could not be read, so the time to validate an invoice is not shown."),
+  confirm_time_from_order_date: N("The confirmation date could not be read from Odoo, so the time to confirm is counted to the order date."),
+  validate_time_unknown: N("The validation date could not be read from Odoo, so the time to validate an invoice is not shown."),
 };
 
 const pad = (n: number): string => String(n).padStart(2, "0");
