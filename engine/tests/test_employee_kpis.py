@@ -86,9 +86,17 @@ class Figures(unittest.TestCase):
         rows, overall = sales_figures(ORDERS, CONFIRMED, FIRST_ORDER, D1, D2)
         by = {r["employee"]: r for r in rows}
         self.assertEqual(by["Ann"], {"employee": "Ann", "quotations_count": 3, "avg_response_time_hours": 4.0,
-                                     "new_customers": 1, "pct_sales_without_invoice": 50.0})
+                                     "new_customers": 1, "pct_sales_without_invoice": 50.0, "sales_drafts": 0})
         self.assertEqual(by["Bob"]["new_customers"], 2)
         self.assertEqual((overall["quotations_count"], overall["avg_response_time_hours"], overall["new_customers"]), (5, 3.0, 3))
+
+    def test_drafts_are_counted_per_employee(self) -> None:
+        draft = ORDERS[2] | {"state": "draft"}
+        rows, overall = sales_figures([ORDERS[0], draft, draft | {"id": 9, "user_id": BOB}], CONFIRMED, FIRST_ORDER, D1, D2)
+        by = {r["employee"]: r["sales_drafts"] for r in rows}
+        self.assertEqual((by, overall["sales_drafts"]), ({"Ann": 1, "Bob": 1}, 2))
+        mos = manufacturing_figures([{"id": 1, "user_id": ANN, "state": "draft", "create_date": None, "date_start": None}])
+        self.assertEqual(mos[1]["mo_drafts"], 1)
 
     def test_a_quotation_nobody_confirmed_has_no_response_time(self) -> None:
         rows, overall = sales_figures([ORDERS[2]], {}, {}, D1, D2)
@@ -103,7 +111,7 @@ class Figures(unittest.TestCase):
         orders = [{"id": 1, "user_id": ANN, "state": "purchase", "create_date": "2026-01-01 08:00:00", "date_approve": "2026-01-01 12:00:00"},
                   {"id": 2, "user_id": ANN, "state": "draft", "create_date": "2026-01-01 08:00:00", "date_approve": False}]
         rows, overall = purchase_figures(orders)
-        self.assertEqual(rows, [{"employee": "Ann", "po_count": 2, "avg_lead_time_hours": 4.0}])
+        self.assertEqual(rows, [{"employee": "Ann", "po_count": 2, "avg_lead_time_hours": 4.0, "purchase_drafts": 1}])
         self.assertEqual(overall["po_count"], 2)
 
     def test_accounting_uses_when_odoo_logged_the_validation_not_the_accounting_date(self) -> None:
@@ -114,6 +122,7 @@ class Figures(unittest.TestCase):
         self.assertEqual(by["Ann"]["avg_confirm_time_hours"], 3.0)
         self.assertEqual((by["Bob"]["pct_unposted_invoices"], by["Bob"]["avg_confirm_time_hours"]), (100.0, None))
         self.assertEqual(overall["pct_unposted_invoices"], 50.0)
+        self.assertEqual((by["Bob"]["accounting_drafts"], by["Ann"]["accounting_drafts"]), (1, 0))
         # no log at all: the average is unknown, not zero
         self.assertEqual(accounting_figures(moves[:1], {})[1]["avg_confirm_time_hours"], None)
 
@@ -130,12 +139,14 @@ class Figures(unittest.TestCase):
                          (50.0, 2.0, 4.5))
         self.assertEqual((by["Bob"]["total_pickings"], by["Bob"]["pct_on_time_fulfillment"]), (1, None))   # nothing done yet
         self.assertEqual(overall["total_pickings"], 3)
+        self.assertEqual((by["Ann"]["inventory_drafts"], overall["inventory_drafts"]), (0, 0))
+        self.assertEqual(inventory_figures([picks[2] | {"state": "draft"}], 1)[1]["inventory_drafts"], 1)
 
     def test_manufacturing(self) -> None:
         orders = [{"id": 1, "user_id": ANN, "state": "done", "create_date": "2026-01-01 08:00:00", "date_start": "2026-01-01 10:00:00"},
                   {"id": 2, "user_id": ANN, "state": "confirmed", "create_date": "2026-01-01 08:00:00", "date_start": "2026-01-01 06:00:00"}]
         rows, overall = manufacturing_figures(orders)
-        self.assertEqual(rows, [{"employee": "Ann", "total_mo": 2, "pct_completed_mo": 50.0, "avg_processing_time_hours": 2.0}])
+        self.assertEqual(rows, [{"employee": "Ann", "total_mo": 2, "pct_completed_mo": 50.0, "avg_processing_time_hours": 2.0, "mo_drafts": 0}])
 
 
 class KpiPage(unittest.TestCase):

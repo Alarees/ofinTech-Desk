@@ -3,11 +3,11 @@
 Five areas, each measured per employee over a span of days:
 
 * ``sales``         quotations, hours from creating a quotation to confirming it, new customers, share of confirmed
-                    orders with nothing invoiced;
-* ``purchase``      purchase orders, hours from creating an order to approving it;
-* ``accounting``    customer invoices and credit notes, share still in draft, hours from creating to validating;
-* ``inventory``     transfers, share done on time, stock moves per day, hours from creating to validating;
-* ``manufacturing`` manufacturing orders, share completed, hours from creating to starting.
+                    orders with nothing invoiced, quotations still in draft;
+* ``purchase``      purchase orders, hours from creating an order to approving it, orders still in draft;
+* ``accounting``    customer invoices and credit notes, share still in draft (and how many), hours from creating to validating;
+* ``inventory``     transfers, share done on time, stock moves per day, hours from creating to validating, transfers still in draft;
+* ``manufacturing`` manufacturing orders, share completed, hours from creating to starting, orders still in draft.
 
 The figures are counts and durations, so no currency is involved. Nothing is written to Odoo, and what an employee
 sees is limited to what the API user of the connection may read: an area the user may not read (or whose Odoo app is
@@ -41,13 +41,13 @@ DEFAULT_DAYS = 30
 # the measures of every area, in the order the page shows them: (key, kind). The first one weighs an employee.
 AREAS: dict[str, list[tuple[str, str]]] = {
     "sales": [("quotations_count", "number"), ("avg_response_time_hours", "hours"), ("new_customers", "number"),
-              ("pct_sales_without_invoice", "percent")],
-    "purchase": [("po_count", "number"), ("avg_lead_time_hours", "hours")],
+              ("pct_sales_without_invoice", "percent"), ("sales_drafts", "number")],
+    "purchase": [("po_count", "number"), ("avg_lead_time_hours", "hours"), ("purchase_drafts", "number")],
     "accounting": [("total_invoices", "number"), ("pct_unposted_invoices", "percent"),
-                   ("avg_confirm_time_hours", "hours")],
+                   ("avg_confirm_time_hours", "hours"), ("accounting_drafts", "number")],
     "inventory": [("total_pickings", "number"), ("pct_on_time_fulfillment", "percent"), ("moves_per_day", "number"),
-                  ("avg_validation_time_hours", "hours")],
-    "manufacturing": [("total_mo", "number"), ("pct_completed_mo", "percent"), ("avg_processing_time_hours", "hours")],
+                  ("avg_validation_time_hours", "hours"), ("inventory_drafts", "number")],
+    "manufacturing": [("total_mo", "number"), ("pct_completed_mo", "percent"), ("avg_processing_time_hours", "hours"), ("mo_drafts", "number")],
 }
 
 
@@ -141,7 +141,7 @@ def _by_employee(rows: list[dict[str, Any]], who: Any, blank: Any, add: Any) -> 
 
 
 def _sales_blank() -> dict[str, Any]:
-    return {"quotations": 0, "confirmed": 0, "resp_sum": 0.0, "resp_n": 0, "no_invoice": 0, "partners": set()}
+    return {"quotations": 0, "confirmed": 0, "resp_sum": 0.0, "resp_n": 0, "no_invoice": 0, "partners": set(), "drafts": 0}
 
 
 def sales_figures(orders: list[dict[str, Any]], confirmed_at: dict[int, str], first_order: dict[int, str],
@@ -151,6 +151,8 @@ def sales_figures(orders: list[dict[str, Any]], confirmed_at: dict[int, str], fi
     first order falls in the span)."""
     def add(acc: dict[str, Any], o: dict[str, Any]) -> None:
         acc["quotations"] += 1
+        if o.get("state") == "draft":
+            acc["drafts"] += 1
         if o.get("state") not in ("sale", "done"):
             return
         acc["confirmed"] += 1
@@ -168,7 +170,8 @@ def sales_figures(orders: list[dict[str, Any]], confirmed_at: dict[int, str], fi
         return {"quotations_count": acc["quotations"],
                 "avg_response_time_hours": _avg(acc["resp_sum"], acc["resp_n"]),
                 "new_customers": sum(1 for p in acc["partners"] if _in_span(first_order.get(p), d_from, d_to)),
-                "pct_sales_without_invoice": _pct(acc["no_invoice"], acc["confirmed"])}
+                "pct_sales_without_invoice": _pct(acc["no_invoice"], acc["confirmed"]),
+                "sales_drafts": acc["drafts"]}
 
     people, overall = _by_employee(orders, lambda o: _person(o.get("user_id")), _sales_blank, add)
     rows = [{"employee": a["employee"], **finish(a)} for a in people.values()]
@@ -177,10 +180,12 @@ def sales_figures(orders: list[dict[str, Any]], confirmed_at: dict[int, str], fi
 
 def purchase_figures(orders: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     def blank() -> dict[str, Any]:
-        return {"count": 0, "sum": 0.0, "n": 0}
+        return {"count": 0, "sum": 0.0, "n": 0, "drafts": 0}
 
     def add(acc: dict[str, Any], o: dict[str, Any]) -> None:
         acc["count"] += 1
+        if o.get("state") == "draft":
+            acc["drafts"] += 1
         if o.get("state") in ("purchase", "done"):
             h = hours_between(o.get("create_date"), o.get("date_approve"))
             if h:
@@ -188,7 +193,8 @@ def purchase_figures(orders: list[dict[str, Any]]) -> tuple[list[dict[str, Any]]
                 acc["n"] += 1
 
     def finish(acc: dict[str, Any]) -> dict[str, Any]:
-        return {"po_count": acc["count"], "avg_lead_time_hours": _avg(acc["sum"], acc["n"])}
+        return {"po_count": acc["count"], "avg_lead_time_hours": _avg(acc["sum"], acc["n"]),
+                "purchase_drafts": acc["drafts"]}
 
     people, overall = _by_employee(orders, lambda o: _person(o.get("user_id")), blank, add)
     return [{"employee": a["employee"], **finish(a)} for a in people.values()], finish(overall)
@@ -212,7 +218,7 @@ def accounting_figures(moves: list[dict[str, Any]], validated_at: dict[int, str]
 
     def finish(acc: dict[str, Any]) -> dict[str, Any]:
         return {"total_invoices": acc["total"], "pct_unposted_invoices": _pct(acc["draft"], acc["total"]),
-                "avg_confirm_time_hours": _avg(acc["sum"], acc["n"])}
+                "avg_confirm_time_hours": _avg(acc["sum"], acc["n"]), "accounting_drafts": acc["draft"]}
 
     people, overall = _by_employee(moves, lambda m: _person(m.get("invoice_user_id"), m.get("create_uid")), blank, add)
     return [{"employee": a["employee"], **finish(a)} for a in people.values()], finish(overall)
@@ -220,11 +226,13 @@ def accounting_figures(moves: list[dict[str, Any]], validated_at: dict[int, str]
 
 def inventory_figures(pickings: list[dict[str, Any]], days: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     def blank() -> dict[str, Any]:
-        return {"total": 0, "on_time": 0, "done": 0, "moves": 0, "sum": 0.0, "n": 0}
+        return {"total": 0, "on_time": 0, "done": 0, "moves": 0, "sum": 0.0, "n": 0, "drafts": 0}
 
     def add(acc: dict[str, Any], p: dict[str, Any]) -> None:
         acc["total"] += 1
         acc["moves"] += len(p.get("move_ids") or [])
+        if p.get("state") == "draft":
+            acc["drafts"] += 1
         if p.get("state") != "done":
             return
         acc["done"] += 1
@@ -239,7 +247,8 @@ def inventory_figures(pickings: list[dict[str, Any]], days: int) -> tuple[list[d
     def finish(acc: dict[str, Any]) -> dict[str, Any]:
         return {"total_pickings": acc["total"], "pct_on_time_fulfillment": _pct(acc["on_time"], acc["done"]),
                 "moves_per_day": round(acc["moves"] / max(days, 1), 2),
-                "avg_validation_time_hours": _avg(acc["sum"], acc["n"])}
+                "avg_validation_time_hours": _avg(acc["sum"], acc["n"]),
+                "inventory_drafts": acc["drafts"]}
 
     people, overall = _by_employee(pickings, lambda p: _person(p.get("user_id"), p.get("create_uid")), blank, add)
     return [{"employee": a["employee"], **finish(a)} for a in people.values()], finish(overall)
@@ -247,10 +256,12 @@ def inventory_figures(pickings: list[dict[str, Any]], days: int) -> tuple[list[d
 
 def manufacturing_figures(orders: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     def blank() -> dict[str, Any]:
-        return {"total": 0, "done": 0, "sum": 0.0, "n": 0}
+        return {"total": 0, "done": 0, "sum": 0.0, "n": 0, "drafts": 0}
 
     def add(acc: dict[str, Any], mo: dict[str, Any]) -> None:
         acc["total"] += 1
+        if mo.get("state") == "draft":
+            acc["drafts"] += 1
         if mo.get("state") == "done":
             acc["done"] += 1
         h = hours_between(mo.get("create_date"), mo.get("date_start"))
@@ -260,7 +271,7 @@ def manufacturing_figures(orders: list[dict[str, Any]]) -> tuple[list[dict[str, 
 
     def finish(acc: dict[str, Any]) -> dict[str, Any]:
         return {"total_mo": acc["total"], "pct_completed_mo": _pct(acc["done"], acc["total"]),
-                "avg_processing_time_hours": _avg(acc["sum"], acc["n"])}
+                "avg_processing_time_hours": _avg(acc["sum"], acc["n"]), "mo_drafts": acc["drafts"]}
 
     people, overall = _by_employee(orders, lambda mo: _person(mo.get("user_id"), mo.get("create_uid")), blank, add)
     return [{"employee": a["employee"], **finish(a)} for a in people.values()], finish(overall)

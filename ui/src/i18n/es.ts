@@ -2122,5 +2122,10 @@ const d: Record<string, string> = {
   "Companies: {0}. Times are those Odoo stores (UTC). An employee is the salesperson, buyer or responsible user on each record; records without one are left out.": "Empresas: {0}. Las horas son las que guarda Odoo (UTC). El empleado es el vendedor, comprador o responsable de cada registro; los registros sin él se omiten.",
   "Measured over {0}.": "Medido durante {0}.",
   "More records than can be read at once matched; shorten the span for exact figures.": "Coinciden más registros de los que se pueden leer a la vez; acorta el periodo para obtener cifras exactas.",
+  "Quotations in draft": "Presupuestos en borrador",
+  "Purchase orders in draft": "Pedidos de compra en borrador",
+  "Draft invoices": "Facturas en borrador",
+  "Transfers in draft": "Transferencias en borrador",
+  "Manufacturing orders in draft": "Órdenes de fabricación en borrador",
 };
 export default d;
