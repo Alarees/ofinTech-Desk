@@ -31,7 +31,7 @@ ORIGIN = {"origin": "http://localhost"}
 CANARY = "CanaryLedgerFalconAndCo"
 
 # A path segment that selects a format, a kind or a named enumeration is not a resource id and is left alone.
-NOT_A_RESOURCE = {"fmt", "kind", "measure", "name", "provider", "entry"}
+NOT_A_RESOURCE = {"fmt", "kind", "measure", "name", "provider", "entry", "area"}
 
 # family (first segment after /api/w/{ws}/) and parameter -> the table the handler reads it from
 RESOURCE_TABLES: dict[tuple[str, str], tuple[str, str]] = {
