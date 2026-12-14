@@ -5,8 +5,9 @@ Five areas, each measured per employee over a span of days:
 * ``sales``         quotations, hours from creating a quotation to confirming it, new customers, share of confirmed
                     orders with nothing invoiced, quotations still in draft;
 * ``purchase``      purchase orders, hours from creating an order to approving it, orders still in draft;
-* ``accounting``    customer invoices and credit notes, share still in draft (and how many), hours from creating to validating;
-* ``inventory``     transfers, share done on time, stock moves per day, hours from creating to validating, transfers still in draft;
+* ``accounting``    customer invoices and vendor bills (with their credit notes), how many are vendor bills, share still
+                    in draft (and how many), hours from creating to validating;
+* ``inventory``     transfers, transfers waiting to be processed (also those left over from before the span), share done on time, stock moves per day, hours from creating to validating, transfers still in draft;
 * ``manufacturing`` manufacturing orders, share completed, hours from creating to starting, orders still in draft.
 
 The figures are counts and durations, so no currency is involved. Nothing is written to Odoo, and what an employee
@@ -37,15 +38,17 @@ MAX_ROWS = 20000          # one area reads at most this many records; more is re
 MAX_DAYS = 3660
 CHUNK = 500
 DEFAULT_DAYS = 30
+TO_PROCESS = ("waiting", "confirmed", "assigned")   # transfers not done, not cancelled and not draft
 
 # the measures of every area, in the order the page shows them: (key, kind). The first one weighs an employee.
 AREAS: dict[str, list[tuple[str, str]]] = {
     "sales": [("quotations_count", "number"), ("avg_response_time_hours", "hours"), ("new_customers", "number"),
               ("pct_sales_without_invoice", "percent"), ("sales_drafts", "number")],
     "purchase": [("po_count", "number"), ("avg_lead_time_hours", "hours"), ("purchase_drafts", "number")],
-    "accounting": [("total_invoices", "number"), ("pct_unposted_invoices", "percent"),
+    "accounting": [("total_invoices", "number"), ("vendor_bills", "number"), ("pct_unposted_invoices", "percent"),
                    ("avg_confirm_time_hours", "hours"), ("accounting_drafts", "number")],
-    "inventory": [("total_pickings", "number"), ("pct_on_time_fulfillment", "percent"), ("moves_per_day", "number"),
+    "inventory": [("total_pickings", "number"), ("pickings_to_process", "number"), ("pct_on_time_fulfillment", "percent"),
+                  ("moves_per_day", "number"),
                   ("avg_validation_time_hours", "hours"), ("inventory_drafts", "number")],
     "manufacturing": [("total_mo", "number"), ("pct_completed_mo", "percent"), ("avg_processing_time_hours", "hours"), ("mo_drafts", "number")],
 }
@@ -204,10 +207,12 @@ def accounting_figures(moves: list[dict[str, Any]], validated_at: dict[int, str]
     """``validated_at``: invoice id → when it was validated (the tracking message of Odoo). An invoice without one is
     left out of the average rather than guessed."""
     def blank() -> dict[str, Any]:
-        return {"total": 0, "draft": 0, "sum": 0.0, "n": 0}
+        return {"total": 0, "draft": 0, "bills": 0, "sum": 0.0, "n": 0}
 
     def add(acc: dict[str, Any], m: dict[str, Any]) -> None:
         acc["total"] += 1
+        if str(m.get("move_type") or "").startswith("in_"):
+            acc["bills"] += 1
         if m.get("state") == "draft":
             acc["draft"] += 1
         if m.get("state") == "posted":
@@ -217,19 +222,24 @@ def accounting_figures(moves: list[dict[str, Any]], validated_at: dict[int, str]
                 acc["n"] += 1
 
     def finish(acc: dict[str, Any]) -> dict[str, Any]:
-        return {"total_invoices": acc["total"], "pct_unposted_invoices": _pct(acc["draft"], acc["total"]),
+        return {"total_invoices": acc["total"], "vendor_bills": acc["bills"], "pct_unposted_invoices": _pct(acc["draft"], acc["total"]),
                 "avg_confirm_time_hours": _avg(acc["sum"], acc["n"]), "accounting_drafts": acc["draft"]}
 
     people, overall = _by_employee(moves, lambda m: _person(m.get("invoice_user_id"), m.get("create_uid")), blank, add)
     return [{"employee": a["employee"], **finish(a)} for a in people.values()], finish(overall)
 
 
-def inventory_figures(pickings: list[dict[str, Any]], days: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def inventory_figures(pickings: list[dict[str, Any]], days: int, backlog: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     def blank() -> dict[str, Any]:
-        return {"total": 0, "on_time": 0, "done": 0, "moves": 0, "sum": 0.0, "n": 0, "drafts": 0}
+        return {"total": 0, "todo": 0, "on_time": 0, "done": 0, "moves": 0, "sum": 0.0, "n": 0, "drafts": 0}
 
     def add(acc: dict[str, Any], p: dict[str, Any]) -> None:
+        if p.get("_backlog"):   # left over from before the span: only waits to be processed
+            acc["todo"] += 1
+            return
         acc["total"] += 1
+        if p.get("state") in TO_PROCESS:
+            acc["todo"] += 1
         acc["moves"] += len(p.get("move_ids") or [])
         if p.get("state") == "draft":
             acc["drafts"] += 1
@@ -245,12 +255,13 @@ def inventory_figures(pickings: list[dict[str, Any]], days: int) -> tuple[list[d
             acc["n"] += 1
 
     def finish(acc: dict[str, Any]) -> dict[str, Any]:
-        return {"total_pickings": acc["total"], "pct_on_time_fulfillment": _pct(acc["on_time"], acc["done"]),
+        return {"total_pickings": acc["total"], "pickings_to_process": acc["todo"], "pct_on_time_fulfillment": _pct(acc["on_time"], acc["done"]),
                 "moves_per_day": round(acc["moves"] / max(days, 1), 2),
                 "avg_validation_time_hours": _avg(acc["sum"], acc["n"]),
                 "inventory_drafts": acc["drafts"]}
 
-    people, overall = _by_employee(pickings, lambda p: _person(p.get("user_id"), p.get("create_uid")), blank, add)
+    rows = pickings + [p | {"_backlog": True} for p in backlog or []]
+    people, overall = _by_employee(rows, lambda p: _person(p.get("user_id"), p.get("create_uid")), blank, add)
     return [{"employee": a["employee"], **finish(a)} for a in people.values()], finish(overall)
 
 
@@ -428,8 +439,9 @@ class EmployeeKpis:
 
     async def _accounting(self, client: OdooClient, ids: list[int], f: str, t: str, days: int) -> tuple[Any, Any, list[str], bool]:
         moves, cut = await _read(client, "account.move", _day_span("date", f, t) + [
-            ("company_id", "in", ids), ("move_type", "in", ["out_invoice", "out_refund"]), ("state", "!=", "cancel")],
-            ["invoice_user_id", "create_uid", "state", "create_date"])
+            ("company_id", "in", ids), ("move_type", "in", ["out_invoice", "out_refund", "in_invoice", "in_refund"]),
+            ("state", "!=", "cancel")],
+            ["invoice_user_id", "create_uid", "state", "create_date", "move_type"])
         posted = [m["id"] for m in moves if m.get("state") == "posted"]
         subtypes = await _subtypes(client, "account", "mt_invoice_validated", "account.move",
                                    ["Validated", "Invoice Validated"])
@@ -442,8 +454,12 @@ class EmployeeKpis:
         pickings, cut = await _read(client, "stock.picking", _dt_span("scheduled_date", f, t) + [
             ("company_id", "in", ids), ("state", "!=", "cancel")],
             ["user_id", "create_uid", "state", "scheduled_date", "date_done", "create_date", "move_ids"])
-        rows, overall = inventory_figures(pickings, days)
-        return rows, overall, [], cut
+        # what is still open from before the span is also waiting for someone
+        late, cut_late = await _read(client, "stock.picking", [
+            ("scheduled_date", "<", f"{f} 00:00:00"), ("company_id", "in", ids), ("state", "in", list(TO_PROCESS))],
+            ["user_id", "create_uid", "state", "move_ids"])
+        rows, overall = inventory_figures(pickings, days, late)
+        return rows, overall, [], cut or cut_late
 
     async def _manufacturing(self, client: OdooClient, ids: list[int], f: str, t: str, days: int) -> tuple[Any, Any, list[str], bool]:
         orders, cut = await _read(client, "mrp.production", _dt_span("date_start", f, t) + [

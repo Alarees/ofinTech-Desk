@@ -122,9 +122,36 @@ class Figures(unittest.TestCase):
         self.assertEqual(by["Ann"]["avg_confirm_time_hours"], 3.0)
         self.assertEqual((by["Bob"]["pct_unposted_invoices"], by["Bob"]["avg_confirm_time_hours"]), (100.0, None))
         self.assertEqual(overall["pct_unposted_invoices"], 50.0)
+        self.assertEqual(overall["vendor_bills"], 0)
         self.assertEqual((by["Bob"]["accounting_drafts"], by["Ann"]["accounting_drafts"]), (1, 0))
         # no log at all: the average is unknown, not zero
         self.assertEqual(accounting_figures(moves[:1], {})[1]["avg_confirm_time_hours"], None)
+
+    def test_vendor_bills_are_counted_with_the_invoices(self) -> None:
+        moves = [{"id": 1, "invoice_user_id": False, "create_uid": BOB, "state": "posted", "move_type": "in_invoice",
+                  "create_date": "2026-01-01 08:00:00"},
+                 {"id": 2, "invoice_user_id": ANN, "create_uid": ANN, "state": "posted", "move_type": "out_invoice",
+                  "create_date": "2026-01-01 08:00:00"},
+                 {"id": 3, "invoice_user_id": False, "create_uid": BOB, "state": "draft", "move_type": "in_refund",
+                  "create_date": "2026-01-01 08:00:00"}]
+        rows, overall = accounting_figures(moves, {})
+        by = {r["employee"]: r for r in rows}
+        self.assertEqual((by["Bob"]["total_invoices"], by["Bob"]["vendor_bills"], by["Ann"]["vendor_bills"]), (2, 2, 0))
+        self.assertEqual((overall["total_invoices"], overall["vendor_bills"]), (3, 2))
+
+    def test_transfers_waiting_to_be_processed_include_the_ones_left_over_from_before_the_span(self) -> None:
+        inside = {"id": 1, "user_id": ANN, "state": "assigned", "scheduled_date": "2026-01-05 12:00:00", "date_done": False,
+                  "create_date": "2026-01-05 08:00:00", "move_ids": [1]}
+        finished = inside | {"id": 2, "state": "done", "date_done": "2026-01-05 13:00:00"}
+        left = {"id": 3, "user_id": ANN, "state": "confirmed", "move_ids": [2, 3]}
+        stranger = {"id": 4, "user_id": BOB, "state": "waiting", "move_ids": []}
+        rows, overall = inventory_figures([inside, finished], 7, [left, stranger])
+        by = {r["employee"]: r for r in rows}
+        # Ann: two transfers in the span (one still open) and one open from before, which is not counted among the span's
+        self.assertEqual((by["Ann"]["total_pickings"], by["Ann"]["pickings_to_process"]), (2, 2))
+        self.assertEqual((by["Bob"]["total_pickings"], by["Bob"]["pickings_to_process"]), (0, 1))
+        self.assertEqual(by["Ann"]["moves_per_day"], round(2 / 7, 2))   # leftovers add no moves to the span
+        self.assertEqual(overall["pickings_to_process"], 3)
 
     def test_inventory(self) -> None:
         picks = [{"id": 1, "user_id": ANN, "state": "done", "scheduled_date": "2026-01-02 12:00:00", "date_done": "2026-01-02 10:00:00",
@@ -139,6 +166,7 @@ class Figures(unittest.TestCase):
                          (50.0, 2.0, 4.5))
         self.assertEqual((by["Bob"]["total_pickings"], by["Bob"]["pct_on_time_fulfillment"]), (1, None))   # nothing done yet
         self.assertEqual(overall["total_pickings"], 3)
+        self.assertEqual((by["Ann"]["pickings_to_process"], by["Bob"]["pickings_to_process"]), (0, 1))   # Bob's is assigned
         self.assertEqual((by["Ann"]["inventory_drafts"], overall["inventory_drafts"]), (0, 0))
         self.assertEqual(inventory_figures([picks[2] | {"state": "draft"}], 1)[1]["inventory_drafts"], 1)
 
