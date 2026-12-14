@@ -325,6 +325,23 @@ async def _sync_odoo_companies(engine: Engine, connection: dict[str, Any], clien
     results: dict[str, Any] = {}
     errors: dict[str, str] = {}
     by_id: dict[int, tuple[str, dict[str, Any]]] = {}
+    by_key = {c["id"]: c for c in companies}
+    # the branches of each company: its direct children, their children, and so on
+    below: dict[int, list[int]] = {}
+    for c in companies:
+        if c.get("parent") is not None:
+            below.setdefault(c["parent"], []).append(c["id"])
+
+    def path_of(cid: int) -> list[str]:
+        """The company's names from the top of Odoo's company tree down to it: the picker's indentation."""
+        out, seen = [], set()
+        while cid in by_key and cid not in seen:
+            seen.add(cid)
+            out.insert(0, by_key[cid]["name"])
+            cid = by_key[cid].get("parent")  # type: ignore[assignment]
+        return out
+
+    fy_ends = {c["name"]: c.get("fy_end") or "12-31" for c in companies}
     for c in companies:
         sub = OdooClient(engine, connection, company_id=c["id"])
         sub_errors: dict[str, str] = {}
@@ -334,17 +351,11 @@ async def _sync_odoo_companies(engine: Engine, connection: dict[str, Any], clien
         if not data:
             continue
         label = f"Odoo: {c['name']}"
+        own = {"company_id": c["id"], "company": c["name"], "path": path_of(c["id"]), "fy_end": fy_ends[c["name"]]}
         for kind, did in _store(engine, ws_id, label=label, source=connection["provider"],
-                                ref=ref | {"company_id": c["id"], "company": c["name"]}, data=data,
-                                user_id=user_id).items():
+                                ref=ref | own, data=data, user_id=user_id).items():
             results[f"{c['name']} / {kind}"] = did
         by_id[c["id"]] = (c["name"], data)
-
-    # the branches of each company: its direct children, their children, and so on
-    below: dict[int, list[int]] = {}
-    for c in companies:
-        if c.get("parent") is not None:
-            below.setdefault(c["parent"], []).append(c["id"])
 
     def tree(cid: int) -> list[int]:
         out, todo = [], [cid]
@@ -362,14 +373,16 @@ async def _sync_odoo_companies(engine: Engine, connection: dict[str, Any], clien
         if len(members) < 2:
             continue
         names = [n for n, _ in members]
+        group = {"company_id": c["id"], "company": c["name"], "group": True, "companies": names,
+                 "path": path_of(c["id"]), "fy_ends": {n: fy_ends[n] for n in names}}
         for kind, did in _store(engine, ws_id, label=f"Odoo: {c['name']} + branches", source=connection["provider"],
-                                ref=ref | {"company_id": c["id"], "company": c["name"], "group": True, "companies": names},
-                                data=_consolidate(members), user_id=user_id).items():
+                                ref=ref | group, data=_consolidate(members), user_id=user_id).items():
             results[f"{c['name']} + branches / {kind}"] = did
     if len(by_id) > 1:
         parts = list(by_id.values())
         for kind, did in _store(engine, ws_id, label="Odoo: All companies", source=connection["provider"],
-                                ref=ref | {"company": "All companies", "companies": [n for n, _ in parts]},
+                                ref=ref | {"company": "All companies", "companies": [n for n, _ in parts],
+                                           "fy_ends": {n: fy_ends[n] for n, _ in parts}},
                                 data=_consolidate(parts), user_id=user_id).items():
             results[f"All companies / {kind}"] = did
     status = "connected" if results else "error"

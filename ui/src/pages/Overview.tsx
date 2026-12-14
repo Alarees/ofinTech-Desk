@@ -237,6 +237,8 @@ function PeriodSummary({ period, cur, prov }: { period: any; cur: string; prov: 
   return (
     <section className="section" aria-label={tr("Selected period")}>
       <h2>{tr("Figures from {0} to {1}", { 0: fmtDate(period.from), 1: fmtDate(period.to) })}</h2>
+      {period.by_company && <p className="small muted">{tr("Each company starts its own fiscal year: {0}", {
+        0: period.by_company.map(([name, d]: [string, string]) => `${name} ${fmtDate(d)}`).join(" · ") })}</p>}
       <p className="small muted">
         {tr("{0} ledger lines.", { 0: fmtNumber(period.lines, 0) })}{" "}
         {tr("Cash, receivables and payables are balances at the end of {0}.", { 0: monthName(period.stock_month) })}

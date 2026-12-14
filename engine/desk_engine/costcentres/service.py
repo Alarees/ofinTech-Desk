@@ -56,7 +56,9 @@ class CostCentres:
     # -- ledgers ---------------------------------------------------------------------------------------------------
     def ledgers(self, ws_id: str) -> list[dict[str, Any]]:
         return [{"id": d["id"], "name": d["name"], "row_count": d["row_count"], "refreshed_at": d["refreshed_at"],
-                 "source": d["source"]} for d in list_datasets(self.engine, ws_id) if is_ledger(d)]
+                 "source": d["source"], "path": d["source_ref"].get("path") or [],
+                 "group": bool(d["source_ref"].get("group"))}
+                for d in list_datasets(self.engine, ws_id) if is_ledger(d)]
 
     def _ledger(self, ws_id: str, dataset_id: str | None) -> dict[str, Any]:
         if not dataset_id:

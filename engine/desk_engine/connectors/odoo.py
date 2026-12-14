@@ -82,6 +82,16 @@ def bs_place(account_type: str | None) -> tuple[str, str] | None:
     return None
 
 
+def fiscal_end(month: Any, day: Any) -> str:
+    try:
+        m, d = int(month), int(day)
+        if 1 <= m <= 12 and 1 <= d <= 31:
+            return f"{m:02d}-{d:02d}"
+    except (TypeError, ValueError):
+        pass
+    return "12-31"
+
+
 class OdooClient:
     label = "Odoo"
 
@@ -216,7 +226,7 @@ class OdooClient:
 
     # -- AccountingClient ---------------------------------------------------------------------------------------------
     async def company(self) -> dict[str, Any]:
-        companies = await self.call("res.company", "search_read", domain=[], fields=["name", "currency_id", "parent_id"])
+        companies = await self.call("res.company", "search_read", domain=[], fields=["name", "currency_id", "parent_id", "fiscalyear_last_day", "fiscalyear_last_month"])
         if not companies:
             raise UpstreamError("This Odoo user cannot see any company.")
         chosen = next((c for c in companies if c["id"] == self.company_id), companies[0])
@@ -225,7 +235,9 @@ class OdooClient:
                 "currency": cur[1] if isinstance(cur, (list, tuple)) else None,
                 # parent: the company this one belongs to in Odoo's company tree (None for a top company)
                 "companies": [{"id": c["id"], "name": c["name"],
-                               "parent": (c.get("parent_id") or [None])[0] if isinstance(c.get("parent_id"), (list, tuple)) else None}
+                               "parent": (c.get("parent_id") or [None])[0] if isinstance(c.get("parent_id"), (list, tuple)) else None,
+                               # the last day of the company's fiscal year, "MM-DD" (Odoo's own setting; 12-31 when unset)
+                               "fy_end": fiscal_end(c.get("fiscalyear_last_month"), c.get("fiscalyear_last_day"))}
                               for c in companies]}
 
     async def profit_and_loss(self, start: date, end: date) -> list[dict[str, Any]]:

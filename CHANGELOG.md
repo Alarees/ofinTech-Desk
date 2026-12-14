@@ -18,6 +18,11 @@ migrations are applied automatically on start-up and are never rewritten once re
 - **Companies with branches.** When Odoo's company tree has branches under a company, that company also gets
   `Odoo: <company> + branches`: the company and everything under it, added up. Choose it in the *Company* picker to see
   the group's analysis; the company on its own stays available.
+- **Company picker shows the tree.** Companies are listed top company first, indented by their depth in Odoo's company
+  tree, with each company's *with branches* group right under it.
+- **From the start uses each company's fiscal year.** For a group or *All companies*, "from the start of the ledger" begins
+  each company at the start of its own fiscal year (the year end is read from Odoo), not at the group's first line. The
+  overview lists each company's start.
 - **Overview over any span of days.** *Period* offers the reporting month, *from the start of the ledger to a date*,
   or *a custom range*. `GET /api/w/{ws}/overview?from=YYYY-MM-DD&to=YYYY-MM-DD` returns a `period` block (profit and
   loss figures over the days; cash, receivables and payables at the end of the month that holds `to`). `from` alone is

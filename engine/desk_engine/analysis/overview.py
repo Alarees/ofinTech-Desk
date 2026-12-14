@@ -66,6 +66,22 @@ def fiscal_start(month: str, start_month: int) -> str:
     return f"{y:04d}-{start_month:02d}"
 
 
+def company_year_start(fy_end: str, on: str) -> str:
+    """The first day of the fiscal year that holds ``on`` (ISO dates); ``fy_end`` is that year's last day, "MM-DD"."""
+    import calendar
+    from datetime import date, timedelta
+
+    m, d = (int(x) for x in fy_end.split("-"))
+
+    def end(year: int) -> date:
+        return date(year, m, min(d, calendar.monthrange(year, m)[1]))
+
+    year = int(on[:4])
+    if on <= end(year).isoformat():
+        return (end(year - 1) + timedelta(days=1)).isoformat()
+    return (end(year) + timedelta(days=1)).isoformat()
+
+
 class Overview:
     def __init__(self, engine: Engine) -> None:
         self.engine = engine
@@ -78,6 +94,17 @@ class Overview:
             raise Invalid("The general ledger has no dated lines yet.", code="no_ledger")
         i = months.index(month) if month in months else len(months) - 1
         return ev, meta, i
+
+    def _fiscal_years(self, ws_id: str, meta: dict[str, Any]) -> dict[str, str] | None:
+        """Company -> last day of its fiscal year, from the ledger the connection wrote (None for other ledgers)."""
+        from ..data.store import get_dataset
+
+        ref = get_dataset(self.engine, ws_id, meta["ledger"]["id"]).get("source_ref") or {}
+        if ref.get("fy_ends"):
+            return dict(ref["fy_ends"])
+        if ref.get("company") and ref.get("fy_end"):
+            return {ref["company"]: ref["fy_end"]}
+        return None
 
     @staticmethod
     def _provenance(meta: dict[str, Any]) -> dict[str, Any]:
@@ -121,20 +148,38 @@ class Overview:
         return sum(led.value(name, m) or 0.0 for m in months)
 
     # -- the overview ----------------------------------------------------------------------------------------------------
-    def period(self, led: Ledger, date_from: str | None, date_to: str | None) -> dict[str, Any]:
-        """The measures over any span of days: ``date_from`` defaults to the first line of the ledger (everything
-        from the start up to ``date_to``) and ``date_to`` to the last line. Profit and loss figures add up the ledger
-        lines of the span with the account roles of the monthly overview; cash, receivables and payables are the
-        balances at the end of the month that holds ``date_to`` (the ledger keeps balances month by month)."""
+    def period(self, led: Ledger, date_from: str | None, date_to: str | None,
+               fy_ends: dict[str, str] | None = None) -> dict[str, Any]:
+        """The measures over a span of days. With ``date_from`` the span is exactly those days. Without it ("from the
+        start") each company begins at the start of its own fiscal year, the one that holds ``date_to``: a branch with
+        a different year end starts its own year, not the group's. ``fy_ends`` maps each company of the ledger to the
+        last day of its fiscal year ("MM-DD"); a ledger without it starts at its first line. Profit and loss figures
+        add up the lines of the span with the account roles of the monthly overview; cash, receivables and payables
+        are the balances at the end of the month that holds ``date_to``."""
         if not led.first_date or not led.last_date:
             raise Invalid("The general ledger has no dated lines yet.", code="no_ledger")
-        lo, hi = date_from or led.first_date, date_to or led.last_date
+        hi = date_to or led.last_date
+        starts: dict[str, str] | None = None
+        if date_from is None and fy_ends:
+            starts = {name: company_year_start(end, hi) for name, end in fy_ends.items()}
+        lo = date_from or (min(starts.values()) if starts else led.first_date)
         if lo > hi:
             raise Invalid("The start date is after the end date.")
+
+        def start_of(ln: dict[str, Any]) -> str:
+            if len(starts or {}) == 1:
+                return next(iter(starts.values()))  # type: ignore[union-attr]
+            for name, first in (starts or {}).items():
+                if str(ln.get("entry") or "").startswith(f"{name}: "):  # a group's entries carry their company
+                    return first
+            return min(starts.values())  # type: ignore[union-attr]
+
         sums: dict[str, float] = {r: 0.0 for r in PL_ROLES}
         used = 0
         for ln in led.lines:
-            if not lo <= ln["date"] <= hi:
+            if ln["date"] > hi or (date_from and ln["date"] < date_from):
+                continue
+            if starts is not None and ln["date"] < start_of(ln):
                 continue
             role = led.role_of(ln)
             if role in PL_ROLES:
@@ -150,6 +195,7 @@ class Overview:
         stock = {k: _r(led.value(k, stock_month)) for k in ("cash", "receivables", "payables")}
         return {"from": lo, "to": hi, "lines": used, "values": {k: _r(v) for k, v in values.items()},
                 "stock": stock, "stock_month": stock_month,
+                "by_company": sorted(starts.items()) if starts else None,
                 "covers": {"first_date": led.first_date, "last_date": led.last_date}}
 
     def overview(self, ws_id: str, workspace: dict[str, Any], month: str | None = None,
@@ -211,7 +257,7 @@ class Overview:
             # how long the cash lasts at the recent rate, and the month it runs out in (analysis/runway.py)
             "runway": cash_runway(led, m),
             # only when a date range or "from the start" was asked for (?from=&to=)
-            "period": self.period(led, date_from, date_to) if (date_from or date_to) else None,
+            "period": self.period(led, date_from, date_to, self._fiscal_years(ws_id, meta)) if (date_from or date_to) else None,
         }
 
     def _health(self, cards: list[dict[str, Any]], headline: dict[str, Any], by_id: dict[str, Any]) -> dict[str, Any]:

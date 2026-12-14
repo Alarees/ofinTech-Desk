@@ -2083,5 +2083,7 @@ const d: Record<string, string> = {
   "Figures from {0} to {1}": "Chiffres du {0} au {1}",
   "{0} ledger lines.": "{0} lignes du grand livre.",
   "Cash, receivables and payables are balances at the end of {0}.": "La trésorerie, les créances et les dettes sont des soldes à la fin de {0}.",
+  "with branches": "avec filiales",
+  "Each company starts its own fiscal year: {0}": "Chaque société commence son exercice : {0}",
 };
 export default d;

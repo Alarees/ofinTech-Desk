@@ -52,8 +52,12 @@ class TwoCompanies:
         if method == "search_read":
             if model == "res.company":
                 # Beta Ltd is a branch of Acme Inc in Odoo's company tree
+                # Beta Ltd is a branch of Acme Inc in Odoo's company tree, and closes its year a few days before
+                # the last month's 20th, so its year starts on the 15th of that month (Acme's year is the calendar year)
                 return httpx.Response(200, json=[{"id": c, "name": COMPANIES[c], "currency_id": [1, "USD"],
-                                                  "parent_id": [1, COMPANIES[1]] if c == 2 else False}
+                                                  "parent_id": [1, COMPANIES[1]] if c == 2 else False,
+                                                  "fiscalyear_last_day": 14 if c == 2 else 31,
+                                                  "fiscalyear_last_month": str(LAST_MONTH_END.month) if c == 2 else "12"}
                                                  for c in self.allowed])
             if model == "account.account":
                 return httpx.Response(200, json=[{"id": i, "code": c, "name": n, "account_type": t}
@@ -156,9 +160,13 @@ class MoreThanOneCompany(unittest.TestCase):
         ds = self.datasets(15)
         did = ds["Odoo: All companies · General ledger"]["id"]
         every = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&to={LAST_MONTH_END.isoformat()}")["period"]
+        # from the start: Acme's year (from 1 January) and Beta's year (from the 15th of last month, so its
+        # earlier 10th-of-the-month revenue is not in the group's figures)
         self.assertEqual((every["values"]["revenue"], every["values"]["expenses"], every["values"]["net_profit"]),
-                         (14000.0, 2000.0, 12000.0))
-        self.assertEqual(every["from"], JAN)            # no ?from=: from the first line of the ledger
+                         (10000.0, 2000.0, 8000.0))
+        self.assertEqual(every["from"], date(LAST_MONTH_END.year, 1, 1).isoformat())
+        self.assertEqual(every["by_company"], [["Acme Inc", date(LAST_MONTH_END.year, 1, 1).isoformat()],
+                                               ["Beta Ltd", LAST_MONTH_END.replace(day=15).isoformat()]])
         early = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&from={JAN}&to={JAN}")["period"]
         self.assertEqual((early["values"]["revenue"], early["values"]["expenses"]), (14000.0, 0.0))
         late = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&from={LATE}&to={LATE}")["period"]
@@ -166,6 +174,25 @@ class MoreThanOneCompany(unittest.TestCase):
         self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&from=2026-13-01", expect=422)
         self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}&from={LATE}&to={JAN}", expect=422)
         self.assertIsNone(self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={did}")["period"])
+
+    def test_a_branch_from_the_start_is_its_own_year(self) -> None:
+        self.connect()
+        ds = self.datasets(18)
+        beta = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={ds['Odoo: Beta Ltd · General ledger']['id']}"
+                          f"&to={LAST_MONTH_END.isoformat()}")["period"]
+        self.assertEqual(beta["from"], LAST_MONTH_END.replace(day=15).isoformat())
+        self.assertEqual((beta["values"]["revenue"], beta["values"]["expenses"]), (0.0, 500.0))
+        group = self.h.api("GET", f"/api/w/{self.ws}/overview?ledger={ds['Odoo: Acme Inc + branches · General ledger']['id']}"
+                           f"&to={LAST_MONTH_END.isoformat()}")["period"]
+        self.assertEqual(group["values"]["revenue"], 10000.0)
+
+    def test_the_picker_knows_the_tree(self) -> None:
+        self.connect()
+        self.datasets(18)
+        rows = {r["name"]: r for r in self.h.api("GET", f"/api/w/{self.ws}/ledgers")["ledgers"]}
+        self.assertEqual(rows["Odoo: Beta Ltd · General ledger"]["path"], ["Acme Inc", "Beta Ltd"])
+        self.assertTrue(rows["Odoo: Acme Inc + branches · General ledger"]["group"])
+        self.assertFalse(rows["Odoo: Beta Ltd · General ledger"]["group"])
 
 
 if __name__ == "__main__":
