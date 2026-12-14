@@ -26,6 +26,7 @@ from . import agent as _agent_pkg  # noqa: F401  (registers tools)
 from .agent.harness import Agent
 from .agent.tools import ToolContext, registry
 from .analysis import Analysis
+from .analysis.employee_kpis import EmployeeKpis
 from .analysis.overview import Overview
 from .analysis.review import Review
 from .analysis.operations import Operations
@@ -118,6 +119,7 @@ class Engine:
         self.costcentres = CostCentres(self)
         self.analysis = Analysis(self)
         self.overview = Overview(self)
+        self.employee_kpis = EmployeeKpis(self)
         self.review = Review(self)
         self.statements = Statements(self)
         self.operations = Operations(self)

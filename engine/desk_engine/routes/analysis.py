@@ -11,12 +11,36 @@ from ..web import Ctx, Router
 
 router = Router()
 MONTH = r"^\d{4}-\d{2}$"
+DAY = r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$"
 
 
 @router.get("/api/w/{ws}/analysis", role="viewer")
 async def scorecard(ctx: Ctx) -> dict[str, Any]:
     q = ctx.request.query_params
     return await ctx.engine.analysis.scorecard(ctx.ws_id, q.get("month") or None, q.get("ledger") or None)
+
+
+def _day(ctx: Ctx, name: str) -> str | None:
+    import re
+    from datetime import date
+
+    d = ctx.request.query_params.get(name) or None
+    if d is not None:
+        try:
+            if not re.match(DAY, d):
+                raise ValueError
+            date.fromisoformat(d)
+        except ValueError:
+            raise Invalid(f"{name} is a date written YYYY-MM-DD.") from None
+    return d
+
+
+@router.get("/api/w/{ws}/analysis/employee-kpis/{area}", role="viewer")
+async def employee_kpis(ctx: Ctx) -> dict[str, Any]:
+    """Employee performance read live from the connected Odoo: ``area`` is sales, purchase, accounting, inventory
+    or manufacturing; ``?from=`` and ``?to=`` (days) the span, by default the last 30 days; ``?ledger=`` the company
+    filter. An area the Odoo user may not read comes back with ``available: false`` and the reason."""
+    return await ctx.engine.employee_kpis.get(ctx.ws_id, ctx.request.path_params["area"], _day(ctx, "from"), _day(ctx, "to"))
 
 
 @router.get("/api/w/{ws}/ledgers", role="viewer")

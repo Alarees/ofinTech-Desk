@@ -109,6 +109,8 @@ class OdooClient:
         self.api = api or cfg.get("api")  # json2 | jsonrpc | None (detect)
         self.company_id = company_id if company_id is not None else cfg.get("company_id")
         self._uid: int | None = None
+        # several companies at once (the KPI reads): when set, it replaces the single ``company_id`` in the context
+        self.company_ids: list[int] | None = None
 
     # -- transport ---------------------------------------------------------------------------------------------
     async def _post(self, url: str, payload: Any, headers: dict[str, str]) -> httpx.Response:
@@ -174,7 +176,9 @@ class OdooClient:
         context: dict[str, Any] = {"lang": "en_US"}
         if archived:
             context["active_test"] = False  # ignored by a model that has no ``active`` field (accounts in 17/18)
-        if self.company_id:
+        if self.company_ids:
+            context["allowed_company_ids"] = [int(c) for c in self.company_ids]
+        elif self.company_id:
             context["allowed_company_ids"] = [int(self.company_id)]
         if api == "json2":
             body: dict[str, Any] = {**kwargs, "context": context}

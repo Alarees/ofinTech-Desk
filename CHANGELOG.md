@@ -7,6 +7,12 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **KPI tab: employee performance from Odoo.** A new *KPI* page (Executive and Finance views) shows, per employee and
+  over a span of days, sales (quotations, time to confirm, new customers, confirmed sales not invoiced), purchasing,
+  accounting (invoices, share still in draft, time to validate), inventory (transfers, done on time, moves per day) and
+  manufacturing. It reads Odoo live and read-only through the existing connection, follows the *Company* picker
+  (one company, a company with its branches, or all) and says plainly when the Odoo user cannot read an area.
+  `GET /api/w/{ws}/analysis/employee-kpis/{area}?from=&to=` (viewer).
 - **Odoo with several companies.** Leave *Company id* empty when connecting and every company the Odoo user can open
   is read, each as a general ledger of its own (`Odoo: <company>`), plus `Odoo: All companies`, which adds them up
   (entries carry their company's name; nothing is eliminated between group companies). A company id typed in the form

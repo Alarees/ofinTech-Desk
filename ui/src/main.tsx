@@ -29,6 +29,7 @@ import { SettingsPage } from "./pages/Settings";
 import { OverviewPage } from "./pages/Overview";
 import { CompanyPicker, LedgerBoundary } from "./components/CompanyPicker";
 import { FinancePage } from "./pages/Finance";
+import { KpiPage } from "./pages/Kpi";
 import { LedgerPage } from "./pages/Ledger";
 import { OversightPage } from "./pages/Oversight";
 import { CustomersPage } from "./pages/Customers";
@@ -39,7 +40,7 @@ import { ACTIVITY_EVENTS, FUTURE_TOLERANCE_MS, fromServer, idleState, isUserActi
 
 const NAV: [string, string, string][] = [
   ["overview", N("Overview"), "pulse"], ["finance", N("Statements"), "ledger"], ["search", N("Search"), "search"], ["chat", N("Assistant"), "chat"],
-  ["dashboards", N("Dashboards"), "dash"], ["analysis", N("Financial analysis"), "trend"], ["review", N("Year in review"), "review"], ["costcentres", N("Cost centres"), "centre"], ["customers", N("Customers"), "people"], ["close", N("Month-end close"), "close"],
+  ["dashboards", N("Dashboards"), "dash"], ["analysis", N("Financial analysis"), "trend"], ["kpi", N("KPI"), "trend"], ["review", N("Year in review"), "review"], ["costcentres", N("Cost centres"), "centre"], ["customers", N("Customers"), "people"], ["close", N("Month-end close"), "close"],
   ["ledger", N("General ledger"), "book"], ["oversight", N("Oversight"), "shield"], ["data", N("Data"), "data"], ["files", N("Files"), "sheet"], ["documents", N("Documents"), "docs"],
   ["workflows", N("Workflows"), "flow"], ["memory", N("Memory"), "memory"], ["skills", N("Skills"), "skill"], ["inbox", N("Inbox"), "inbox"],
 ];
@@ -51,8 +52,8 @@ type View = "executive" | "finance" | "accounting";
 const VIEWS: [View, string, string][] = [["executive", N("Executive"), N("Executive overview")],
   ["finance", N("Finance"), N("Finance analysis")], ["accounting", N("Accounting"), N("Accounting operations")]];
 const VIEW_NAV: Record<View, string[]> = {
-  executive: ["overview", "review", "chat", "dashboards", "inbox", "search"],
-  finance: ["overview", "finance", "analysis", "review", "costcentres", "customers", "dashboards", "chat", "search", "close", "oversight", "data", "files", "documents", "inbox"],
+  executive: ["overview", "kpi", "review", "chat", "dashboards", "inbox", "search"],
+  finance: ["overview", "finance", "analysis", "kpi", "review", "costcentres", "customers", "dashboards", "chat", "search", "close", "oversight", "data", "files", "documents", "inbox"],
   accounting: NAV.map(([k]) => k),
 };
 function defaultView(role: Workspace["role"]): View {
@@ -381,6 +382,7 @@ function App(): ReactNode {
   switch (section) {
     case "overview": page = <OverviewPage view={route[1]} arg={route[2]} />; break;
     case "finance": page = <FinancePage tab={route[1]} sub={route[2]} />; break;
+    case "kpi": page = <KpiPage tab={route[1]} />; break;
     case "ledger": page = <LedgerPage tab={route[1]} />; break;
     case "oversight": page = <OversightPage />; break;
     case "dashboards": page = <DashboardsPage id={route[1]} />; break;
