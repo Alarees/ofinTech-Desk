@@ -13,7 +13,7 @@ migrations are applied automatically on start-up and are never rewritten once re
   manufacturing. It reads Odoo live and read-only through the existing connection, follows the *Company* picker
   (one company, a company with its branches, or all) and says plainly when the Odoo user cannot read an area.
   Each area also counts its drafts. Accounting covers customer invoices and vendor bills; inventory
-  shows the transfers waiting to be processed, including those left over from before the span.
+  shows the transfers waiting to be processed, including those left over from before the span. A transfer counts as on time when it is done on or before the day it was due.
   `GET /api/w/{ws}/analysis/employee-kpis/{area}?from=&to=` (viewer).
 - **Odoo with several companies.** Leave *Company id* empty when connecting and every company the Odoo user can open
   is read, each as a general ledger of its own (`Odoo: <company>`), plus `Odoo: All companies`, which adds them up

@@ -4,6 +4,7 @@ its branches, all of them), an area the Odoo user cannot read, and the checks on
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from urllib.parse import urlsplit
 
@@ -156,25 +157,54 @@ class Figures(unittest.TestCase):
     def test_inventory(self) -> None:
         picks = [{"id": 1, "user_id": ANN, "state": "done", "scheduled_date": "2026-01-02 12:00:00", "date_done": "2026-01-02 10:00:00",
                   "create_date": "2026-01-02 08:00:00", "move_ids": [1, 2, 3]},
-                 {"id": 2, "user_id": ANN, "state": "done", "scheduled_date": "2026-01-02 12:00:00", "date_done": "2026-01-02 15:00:00",
+                 {"id": 2, "user_id": ANN, "state": "done", "scheduled_date": "2026-01-02 12:00:00", "date_done": "2026-01-03 09:00:00",
                   "create_date": "2026-01-02 08:00:00", "move_ids": [4]},
                  {"id": 3, "user_id": False, "create_uid": BOB, "state": "assigned", "scheduled_date": "2026-01-03 12:00:00",
                   "date_done": False, "create_date": "2026-01-03 08:00:00", "move_ids": []}]
         rows, overall = inventory_figures(picks, 2)
         by = {r["employee"]: r for r in rows}
         self.assertEqual((by["Ann"]["pct_on_time_fulfillment"], by["Ann"]["moves_per_day"], by["Ann"]["avg_validation_time_hours"]),
-                         (50.0, 2.0, 4.5))
+                         (50.0, 2.0, 13.5))
         self.assertEqual((by["Bob"]["total_pickings"], by["Bob"]["pct_on_time_fulfillment"]), (1, None))   # nothing done yet
         self.assertEqual(overall["total_pickings"], 3)
         self.assertEqual((by["Ann"]["pickings_to_process"], by["Bob"]["pickings_to_process"]), (0, 1))   # Bob's is assigned
         self.assertEqual((by["Ann"]["inventory_drafts"], overall["inventory_drafts"]), (0, 0))
         self.assertEqual(inventory_figures([picks[2] | {"state": "draft"}], 1)[1]["inventory_drafts"], 1)
 
+    def test_a_transfer_done_later_the_same_day_is_on_time_and_a_deadline_wins(self) -> None:
+        base = {"id": 1, "user_id": ANN, "state": "done", "create_date": "2026-01-02 08:00:00", "move_ids": [],
+                "scheduled_date": "2026-01-02 08:00:00", "date_done": "2026-01-02 17:00:00"}
+        self.assertEqual(inventory_figures([base], 1)[1]["pct_on_time_fulfillment"], 100.0)
+        late = base | {"date_done": "2026-01-03 01:00:00"}
+        self.assertEqual(inventory_figures([late], 1)[1]["pct_on_time_fulfillment"], 0.0)
+        # promised for later than it was scheduled: the deadline decides
+        self.assertEqual(inventory_figures([late | {"date_deadline": "2026-01-03 12:00:00"}], 1)[1]["pct_on_time_fulfillment"], 100.0)
+
     def test_manufacturing(self) -> None:
         orders = [{"id": 1, "user_id": ANN, "state": "done", "create_date": "2026-01-01 08:00:00", "date_start": "2026-01-01 10:00:00"},
                   {"id": 2, "user_id": ANN, "state": "confirmed", "create_date": "2026-01-01 08:00:00", "date_start": "2026-01-01 06:00:00"}]
         rows, overall = manufacturing_figures(orders)
         self.assertEqual(rows, [{"employee": "Ann", "total_mo": 2, "pct_completed_mo": 50.0, "avg_processing_time_hours": 2.0, "mo_drafts": 0}])
+
+
+class Labels(unittest.TestCase):
+    """Every measure the engine sends has a label in the page (an untranslated key would show as raw text)."""
+
+    def test_every_measure_has_a_label_and_a_translation(self) -> None:
+        from pathlib import Path
+
+        from desk_engine.analysis.employee_kpis import AREAS
+
+        ui = Path(__file__).resolve().parents[2] / "ui" / "src"
+        page = (ui / "pages" / "Kpi.tsx").read_text(encoding="utf-8")
+        for area, metrics in AREAS.items():
+            for key, _ in metrics:
+                self.assertRegex(page, rf'\b{key}: N\("', f"{area}: {key} has no label in Kpi.tsx")
+        labels = set(re.findall(r'N\("((?:[^"\\]|\\.)*)"\)', page))
+        for lang in ("ar", "es", "fr"):
+            table = (ui / "i18n" / f"{lang}.ts").read_text(encoding="utf-8")
+            for label in labels:
+                self.assertIn(f'"{label}":', table, f"{lang}: no translation of {label!r}")
 
 
 class KpiPage(unittest.TestCase):

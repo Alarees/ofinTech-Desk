@@ -7,7 +7,7 @@ Five areas, each measured per employee over a span of days:
 * ``purchase``      purchase orders, hours from creating an order to approving it, orders still in draft;
 * ``accounting``    customer invoices and vendor bills (with their credit notes), how many are vendor bills, share still
                     in draft (and how many), hours from creating to validating;
-* ``inventory``     transfers, transfers waiting to be processed (also those left over from before the span), share done on time, stock moves per day, hours from creating to validating, transfers still in draft;
+* ``inventory``     transfers, transfers waiting to be processed (also those left over from before the span), share done by the day it was due, stock moves per day, hours from creating to validating, transfers still in draft;
 * ``manufacturing`` manufacturing orders, share completed, hours from creating to starting, orders still in draft.
 
 The figures are counts and durations, so no currency is involved. Nothing is written to Odoo, and what an employee
@@ -246,8 +246,10 @@ def inventory_figures(pickings: list[dict[str, Any]], days: int, backlog: list[d
         if p.get("state") != "done":
             return
         acc["done"] += 1
-        done, due = _ts(p.get("date_done")), _ts(p.get("scheduled_date"))
-        if done and due and done <= due:
+        # on time = done on or before the day it was due (its deadline when it has one, else its scheduled day):
+        # a transfer is planned for a day, and done an hour after the planned moment is not late
+        done, due = _ts(p.get("date_done")), _ts(p.get("date_deadline") or p.get("scheduled_date"))
+        if done and due and done.date() <= due.date():
             acc["on_time"] += 1
         h = hours_between(p.get("create_date"), p.get("date_done"))
         if h:
@@ -453,7 +455,7 @@ class EmployeeKpis:
     async def _inventory(self, client: OdooClient, ids: list[int], f: str, t: str, days: int) -> tuple[Any, Any, list[str], bool]:
         pickings, cut = await _read(client, "stock.picking", _dt_span("scheduled_date", f, t) + [
             ("company_id", "in", ids), ("state", "!=", "cancel")],
-            ["user_id", "create_uid", "state", "scheduled_date", "date_done", "create_date", "move_ids"])
+            ["user_id", "create_uid", "state", "scheduled_date", "date_deadline", "date_done", "create_date", "move_ids"])
         # what is still open from before the span is also waiting for someone
         late, cut_late = await _read(client, "stock.picking", [
             ("scheduled_date", "<", f"{f} 00:00:00"), ("company_id", "in", ids), ("state", "in", list(TO_PROCESS))],
