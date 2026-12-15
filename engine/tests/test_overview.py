@@ -104,6 +104,13 @@ class OverviewTests(unittest.TestCase):
         self.assertTrue(any(a["action"].startswith("dataset.") or "ledger" in a["action"] for a in en["audit"]), en["audit"])
         h.api("GET", f"/api/w/{ws}/overview/entries/no-such-entry", expect=404)
 
+    def test_an_entry_number_may_contain_slashes(self) -> None:
+        """Odoo numbers its entries INV/2026/00703, and the page sends that percent-encoded in the path: it must reach
+        the entry lookup (a clean not-found about the entry), not fall through as an unknown API path."""
+        h, ws = self.h, self.ws
+        r = h.api("GET", f"/api/w/{ws}/overview/entries/INV%2F2026%2F00703?month=2026-10", expect=404)
+        self.assertIn("journal entry", r["message"])
+
     def test_ai_insights_are_labelled_estimates(self) -> None:
         h, ws = self.h, self.ws
         res = h.api("POST", f"/api/w/{ws}/overview/insights?month=2026-10&lang=en", json={})

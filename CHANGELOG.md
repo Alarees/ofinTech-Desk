@@ -267,6 +267,8 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Fixed
 
+- **Journal entries numbered with slashes opened as "Unknown API path".** Odoo numbers entries `INV/2026/00703`, and the
+  drill-down from a transaction to its entry sent that number percent-encoded in the path; the route now accepts slashes.
 - **A date that is no day of the calendar no longer decides how a statement is dated.** The order of a statement's
   numeric dates was settled by counting dates with a number above 12 in them, on the two numbers alone. `31/04/2026`
   has a 31 and a 4 and is a day in neither order, yet it counted for day first: one mistyped row under `04/07/2026`

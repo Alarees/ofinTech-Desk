@@ -70,7 +70,7 @@ async def transactions(ctx: Ctx) -> dict[str, Any]:
                                    ctx.request.path_params["measure"], key, _month(ctx))
 
 
-@router.get("/api/w/{ws}/overview/entries/{entry}", role="viewer")
+@router.get("/api/w/{ws}/overview/entries/{entry:path}", role="viewer")
 async def entry(ctx: Ctx) -> dict[str, Any]:
     return await asyncio.to_thread(ctx.engine.overview.entry, ctx.ws_id, ctx.workspace,
                                    ctx.request.path_params["entry"], _month(ctx))
