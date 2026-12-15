@@ -197,3 +197,40 @@ class MoreThanOneCompany(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SectionAndNoteLines(unittest.TestCase):
+    """An invoice's section headings and notes are lines of its text with no account and no amount: they are not
+    journal items of the books, so the ledger import leaves them out instead of flagging them as lines without an account."""
+
+    def test_the_ledger_import_leaves_out_sections_and_notes(self) -> None:
+        import asyncio
+        from datetime import date
+
+        from desk_engine.connectors.odoo import OdooClient
+
+        seen: list[list] = []
+        rows = [{"id": 1, "date": "2026-06-06", "move_id": [7, "INV1/2026/00703"], "move_name": "INV1/2026/00703", "journal_id": [1, "Customer Invoices"],
+                 "account_id": [10, "Sales"], "name": "Wheat", "debit": 0.0, "credit": 100.0, "partner_id": False, "analytic_distribution": False,
+                 "display_type": "product"},
+                {"id": 2, "date": "2026-06-06", "move_id": [7, "INV1/2026/00703"], "move_name": "INV1/2026/00703", "journal_id": [1, "Customer Invoices"],
+                 "account_id": False, "name": "Truck 4412", "debit": 0.0, "credit": 0.0, "partner_id": False, "analytic_distribution": False,
+                 "display_type": "line_note"}]
+
+        class Client(OdooClient):
+            def __init__(self) -> None:   # no connection: the reads below are answered here
+                self.company_id = None
+
+            async def _accounts(self) -> dict:
+                return {10: {"code": "4000", "name": "Sales", "account_type": "income"}}
+
+            async def call(self, model: str, method: str, **kw):
+                if model == "account.move.line":
+                    seen.append(kw["domain"])
+                    # a server that ignores the domain: the import still drops the text lines
+                    return rows
+                return []
+
+        out = asyncio.run(Client().journal_lines(date(2026, 1, 1), date(2026, 12, 31)))
+        self.assertEqual([ln["account"] for ln in out], ["Sales"])
+        self.assertIn(("display_type", "not in", ["line_section", "line_note"]), seen[0])

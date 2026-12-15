@@ -92,6 +92,9 @@ def fiscal_end(month: Any, day: Any) -> str:
     return "12-31"
 
 
+# what Odoo calls the section headings and notes typed between the lines of an invoice
+TEXT_LINES = ("line_section", "line_note")
+
 class OdooClient:
     label = "Odoo"
 
@@ -339,18 +342,20 @@ class OdooClient:
                 analytic[str(r["id"])] = (plan[1] if isinstance(plan, (list, tuple)) else "Analytic", r["name"])
         except UpstreamError:
             analytic = {}  # analytic accounting is not installed or not visible to this user
+        # the section and note lines of an invoice belong to its text, not to its books: no account, nothing debited or
+        # credited, so they would only show up as "lines without an account"
         domain: list[Any] = [("parent_state", "=", "posted"), ("date", ">=", start.isoformat()),
-                             ("date", "<=", end.isoformat())]
+                             ("date", "<=", end.isoformat()), ("display_type", "not in", list(TEXT_LINES))]
         if self.company_id:
             domain.append(("company_id", "=", int(self.company_id)))
         fields = ["date", "move_id", "move_name", "journal_id", "account_id", "name", "debit", "credit", "partner_id",
-                  "analytic_distribution"]
+                  "analytic_distribution", "display_type"]
         out: list[dict[str, Any]] = []
         offset = 0
         while offset <= 400000:
             rows = await self.call("account.move.line", "search_read", domain=domain, fields=fields, limit=2000,
                                    offset=offset, order="date, move_id, id")
-            out.extend(odoo_line(r, accounts, analytic) for r in rows or [])
+            out.extend(odoo_line(r, accounts, analytic) for r in rows or [] if r.get("display_type") not in TEXT_LINES)
             if not rows or len(rows) < 2000:
                 break
             offset += 2000
