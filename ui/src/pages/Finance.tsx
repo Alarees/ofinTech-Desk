@@ -5,7 +5,7 @@ import { type ReactNode } from "react";
 import { get } from "../lib/api";
 import { useApp, wsPath } from "../lib/app";
 import { fmtDate, fmtMoney, fmtNumber, fmtPercent, formatLocale } from "../lib/format";
-import { Empty, ErrorBox, Loading, PageHead, go, query, useLoad } from "../components/ui";
+import { Empty, ErrorBox, Loading, PageHead, TileMoney, go, query, useLoad } from "../components/ui";
 import { N, tr } from "../lib/i18n";
 import { Prov } from "./Overview";
 
@@ -250,11 +250,11 @@ function Parties({ kind, month }: { kind: "receivables" | "payables"; month: str
         : tr("What was owed to suppliers at {0}, by supplier, aged from the bill date.", { 0: fmtDate(p.as_of) })} />
       <div className="row xs" style={{ marginBottom: 12 }}><Prov kind={p.provenance.kind} /><span className="muted">{tr(PROV_WHY[p.provenance.kind])}</span></div>
       <div className="exec-tiles" style={{ marginBottom: 16 }}>
-        <div className="exec-tile"><div className="exec-tile-label">{ar ? tr("Owed by customers") : tr("Owed to suppliers")}</div><div className="exec-tile-value num">{fmtMoney(t.closing, cur)}</div>
+        <div className="exec-tile"><div className="exec-tile-label">{ar ? tr("Owed by customers") : tr("Owed to suppliers")}</div><TileMoney value={t.closing} currency={cur} />
           <div className="exec-tile-why">{tr("Agrees with the ledger balance of {0}.", { 0: fmtMoney(p.ledger_balance, cur) })}{Math.abs(p.difference) >= 0.01 && <> {tr("Difference {0} has no document behind it (opening balances or lines without a party).", { 0: fmtMoney(p.difference, cur) })}</>}</div></div>
-        <div className="exec-tile"><div className="exec-tile-label">{tr("More than 30 days")}</div><div className="exec-tile-value num">{fmtMoney(t.overdue_30, cur)}</div><div className="exec-tile-why">{share(t.overdue_30)} {tr("of the total")}</div></div>
-        <div className="exec-tile"><div className="exec-tile-label">{tr("More than 90 days")}</div><div className="exec-tile-value num">{fmtMoney(t.buckets[3], cur)}</div><div className="exec-tile-why">{share(t.buckets[3])} {tr("of the total")}</div></div>
-        <div className="exec-tile"><div className="exec-tile-label">{ar ? tr("Invoiced this month") : tr("Billed this month")}</div><div className="exec-tile-value num">{fmtMoney(t.raised, cur)}</div><div className="exec-tile-why">{tr("Settled this month: {0}", { 0: fmtMoney(t.settled, cur) })}</div></div>
+        <div className="exec-tile"><div className="exec-tile-label">{tr("More than 30 days")}</div><TileMoney value={t.overdue_30} currency={cur} /><div className="exec-tile-why">{share(t.overdue_30)} {tr("of the total")}</div></div>
+        <div className="exec-tile"><div className="exec-tile-label">{tr("More than 90 days")}</div><TileMoney value={t.buckets[3]} currency={cur} /><div className="exec-tile-why">{share(t.buckets[3])} {tr("of the total")}</div></div>
+        <div className="exec-tile"><div className="exec-tile-label">{ar ? tr("Invoiced this month") : tr("Billed this month")}</div><TileMoney value={t.raised} currency={cur} /><div className="exec-tile-why">{tr("Settled this month: {0}", { 0: fmtMoney(t.settled, cur) })}</div></div>
       </div>
       {p.rows.length === 0 ? <Empty title={tr("Nothing open at {0}.", { 0: fmtDate(p.as_of) })} /> : (
         <div className="table-wrap" style={{ maxHeight: "none" }}>

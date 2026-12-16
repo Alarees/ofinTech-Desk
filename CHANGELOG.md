@@ -7,6 +7,12 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Export the validation findings to Excel.** On *General ledger → Validation*, each heading has an *Export* button that saves
+  every item under it (the page shows only eight), and *Export all* saves one workbook with a summary and a sheet per
+  heading. The file follows the chosen month and company filter and is written in the language of the screen (right to
+  left in Arabic). `GET /api/w/{ws}/ledger/validation/export` (viewer).
+- **Big amounts on the overview tiles are written in the large units** of the language (12.8 مليار, 12.8bn, 12,8 Md), with
+  the exact amount on hover, so a figure in the billions no longer runs over the next tile.
 - **KPI tab: employee performance from Odoo.** A new *KPI* page (Executive and Finance views) shows, per employee and
   over a span of days, sales (quotations, time to confirm, new customers, confirmed sales not invoiced), purchasing,
   accounting (invoices, share still in draft, time to validate), inventory (transfers, done on time, moves per day) and

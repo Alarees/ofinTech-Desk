@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "../lib/api";
 import { LANGUAGES, N, lang, setLang, tr, type Lang } from "../lib/i18n";
+import { fmtMoney, fmtMoneyTile } from "../lib/format";
 
 // ---- icons (1.6px strokes, 24px grid) ------------------------------------------------------------
 const paths: Record<string, string> = {
@@ -257,4 +258,9 @@ export function LanguagePicker({ compact = false }: { compact?: boolean }): Reac
       {LANGUAGES.map((l) => <button key={l.code} lang={l.code} aria-pressed={current === l.code} onClick={() => void pick(l.code)}>{l.name}</button>)}
     </div>
   );
+}
+
+/** The big figure of a tile: an amount in the large units of the language, the exact amount on hover. */
+export function TileMoney({ value, currency }: { value: unknown; currency?: string }): ReactNode {
+  return <div className="exec-tile-value num" title={fmtMoney(value, currency)}>{fmtMoneyTile(value, currency)}</div>;
 }

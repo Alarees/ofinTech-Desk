@@ -41,6 +41,18 @@ export function fmtMoney(v: unknown, currency?: string): string {
   return n < 0 ? `(${s})` : s;
 }
 
+/** An amount for a headline tile: written in full while it fits, and from a million up in the big units of the language
+ *  (12.8B, 12.8 مليار, 12,8 Md) with the currency code after it, so a figure in the billions does not run over its
+ *  neighbours. The tile's tooltip carries the exact amount (see ``fmtMoney``). */
+export function fmtMoneyTile(v: unknown, currency?: string): string {
+  if (v === null || v === undefined || v === "") return "—";
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n) || Math.abs(n) < 1_000_000) return fmtMoney(v, currency);
+  const s = new Intl.NumberFormat(locales(), { notation: "compact", compactDisplay: "short", maximumFractionDigits: 2 }).format(Math.abs(n));
+  const text = currency ? `${s} ${currency}` : s;
+  return n < 0 ? `(${text})` : text;
+}
+
 export function fmtCompact(v: number, currency?: string): string {
   try {
     return new Intl.NumberFormat(locales(), {

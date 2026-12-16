@@ -4,9 +4,9 @@
 import { useState, type ReactNode } from "react";
 import { get, post } from "../lib/api";
 import { useApp, wsPath } from "../lib/app";
-import { fmtDate, fmtDateTime, fmtFixed, fmtMoney, fmtNumber, fmtPercent, formatLocale } from "../lib/format";
+import { fmtDate, fmtDateTime, fmtFixed, fmtMoney, fmtMoneyTile, fmtNumber, fmtPercent, formatLocale } from "../lib/format";
 import { Chart } from "../components/charts";
-import { Empty, ErrorBox, Icon, Loading, PageHead, go, query, useAction, useLoad } from "../components/ui";
+import { Empty, ErrorBox, Icon, Loading, PageHead, TileMoney, go, query, useAction, useLoad } from "../components/ui";
 import { N, lang, tr } from "../lib/i18n";
 import { TryDemoCompany } from "./DemoCompany";
 
@@ -247,7 +247,7 @@ function PeriodSummary({ period, cur, prov }: { period: any; cur: string; prov: 
         {[...tiles, ...stock].map(([id, value]) => (
           <div key={id} className="exec-tile">
             <div className="exec-tile-label">{tr(MEASURE[id])} <Prov kind={prov} small /></div>
-            <div className="exec-tile-value num">{fmtMoney(value, cur)}</div>
+            <TileMoney value={value} currency={cur} />
           </div>
         ))}
       </div>
@@ -327,7 +327,7 @@ function Executive({ month }: { month: string | null }): ReactNode {
     return (
       <a key={id} className="exec-tile" href={`#/${withMonth(href, m)}`}>
         <div className="exec-tile-label">{tr(MEASURE[id])} <Prov kind={prov} small /></div>
-        <div className="exec-tile-value num">{fmtMoney(v.value, cur)}</div>
+        <TileMoney value={v.value} currency={cur} />
         <div className="exec-tile-deltas">
           <Delta change={v.change} label={tr("vs last month")} good={good} />
           <Delta change={v.change_year} label={tr("vs last year")} good={good} />
@@ -341,10 +341,10 @@ function Executive({ month }: { month: string | null }): ReactNode {
   // How long the cash lasts at the recent rate (engine: analysis/runway.py). The same figures the assistant's
   // cash_runway tool reports, so the page and an answer cannot disagree.
   const rw = o.runway;
-  const runwayTile = (label: string, value: string, why: string) => (
+  const runwayTile = (label: string, value: string, why: string, exact?: string) => (
     <a className="exec-tile" href={`#/${withMonth("analysis/kpis/cash_runway", m)}`}>
       <div className="exec-tile-label">{label} <Prov kind={prov} small /></div>
-      <div className="exec-tile-value num">{value}</div>
+      <div className="exec-tile-value num" title={exact}>{value}</div>
       <div className="exec-tile-why">{why}</div>
     </a>
   );
@@ -394,9 +394,9 @@ function Executive({ month }: { month: string | null }): ReactNode {
         <div className="spread"><h2 className="h3">{tr("Cash runway")}</h2>
           <span className="small muted">{tr("The current rate carried forward, not a forecast.")}</span></div>
         <div className="exec-tiles">
-          {runwayTile(tr("Cash"), fmtMoney(rw.cash, cur), tr(EXPLAIN.cash))}
-          {runwayTile(rw.burning ? tr("Average monthly burn") : tr("Average monthly cash gain"), fmtMoney(Math.abs(rw.burn), cur),
-            tr("Net cash through trading and investment, averaged over the last {0} months.", { 0: rw.window.length }))}
+          {runwayTile(tr("Cash"), fmtMoneyTile(rw.cash, cur), tr(EXPLAIN.cash), fmtMoney(rw.cash, cur))}
+          {runwayTile(rw.burning ? tr("Average monthly burn") : tr("Average monthly cash gain"), fmtMoneyTile(Math.abs(rw.burn), cur),
+            tr("Net cash through trading and investment, averaged over the last {0} months.", { 0: rw.window.length }), fmtMoney(Math.abs(rw.burn), cur))}
           {runwayTile(tr("Months of cash left"), rw.burning ? fmtNumber(rw.months_left, 1) : tr("Not burning cash"),
             tr("Cash divided by the average monthly burn."))}
           {runwayTile(tr("Cash runs out in"), rw.burning ? monthName(rw.runs_out) : "—",

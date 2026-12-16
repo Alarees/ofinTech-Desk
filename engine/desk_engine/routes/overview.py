@@ -8,11 +8,14 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from starlette.responses import Response
+
 from ..errors import Invalid
 from ..web import Ctx, Router
 
 router = Router()
 MONTH = r"^\d{4}-(0[1-9]|1[0-2])$"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _month(ctx: Ctx) -> str | None:
@@ -135,6 +138,41 @@ async def ledger_accounts(ctx: Ctx) -> dict[str, Any]:
 @router.get("/api/w/{ws}/ledger/validation", role="viewer")
 async def ledger_validation(ctx: Ctx) -> dict[str, Any]:
     return await asyncio.to_thread(ctx.engine.operations.validation, ctx.ws_id, ctx.workspace, _month(ctx))
+
+
+def _labels(raw: str | None) -> dict[str, Any]:
+    """The words the page shows, sent so the file reads in its language: an object of groups of strings."""
+    import json
+
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise Invalid("labels is a JSON object.") from None
+    ok = isinstance(data, dict) and len(raw) <= 16_000 and all(
+        isinstance(g, dict) and len(g) <= 80 and all(isinstance(v, str) and len(v) <= 200 for v in g.values()) for g in data.values())
+    if not ok:
+        raise Invalid("labels: groups of short strings.")
+    return data
+
+
+@router.get("/api/w/{ws}/ledger/validation/export", role="viewer")
+async def ledger_validation_export(ctx: Ctx) -> Response:
+    """Every item of the validation checks as Excel: ``?kind=`` one heading (one sheet), else all of them with a summary;
+    ``?month=`` as on the page; ``?labels=`` the page's words (JSON); ``?rtl=1`` right-to-left sheets."""
+    from ..analysis.validation_export import validation_xlsx
+
+    q = ctx.request.query_params
+    kind = q.get("kind") or None
+    labels = _labels(q.get("labels"))
+    month = _month(ctx)
+    v = await asyncio.to_thread(ctx.engine.operations.validation, ctx.ws_id, ctx.workspace, month, True)
+    if kind and all(c["kind"] != kind for c in v["checks"]):
+        raise Invalid("That heading does not exist.")
+    data = await asyncio.to_thread(validation_xlsx, v, labels, kind=kind, rtl=q.get("rtl") == "1")
+    name = f"OfinTech-Desk-validation-{kind or 'all'}-{month or 'all-months'}.xlsx"
+    return Response(data, media_type=XLSX, headers={"content-disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/api/w/{ws}/oversight", role="admin")   # team activity comes from the audit log, which admins read

@@ -1,11 +1,12 @@
 // The accountant's general ledger: journal entries with filters and search, the chart of accounts with roles and
 // balances, and accounting validation. Every row opens the same entry and account pages as the executive drill-down.
 import { useState, type ReactNode } from "react";
-import { get } from "../lib/api";
+import { download, get } from "../lib/api";
 import { useApp, wsPath } from "../lib/app";
 import { fmtDate, fmtMoney, fmtNumber, formatLocale } from "../lib/format";
-import { Empty, ErrorBox, Loading, PageHead, go, query, useLoad } from "../components/ui";
-import { N, tr } from "../lib/i18n";
+import { Empty, ErrorBox, Icon, Loading, PageHead, go, query, useLoad } from "../components/ui";
+import { withLedger } from "../lib/ledger";
+import { N, lang, tr } from "../lib/i18n";
 import { Prov } from "./Overview";
 
 const TABS: [string, string][] = [["entries", N("Journal entries")], ["accounts", N("Accounts")], ["validation", N("Validation")]];
@@ -196,13 +197,39 @@ function Accounts({ month }: { month: string | null }): ReactNode {
 }
 
 // ---- validation ---------------------------------------------------------------------------------------------------
+// the words of the page, sent with an export so the Excel file reads in the language of the screen
+function exportLabels(): string {
+  const words = (m: Record<string, string>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, tr(v)]));
+  return JSON.stringify({
+    kinds: words(Object.fromEntries(Object.entries(CHECK).map(([k, v]) => [k, v[0]]))),
+    cols: words({ entry: N("Entry"), row: N("Row"), date: N("Date"), account: N("Account"), role: N("Role"), debit: N("Debit"), credit: N("Credit"),
+      difference: N("Difference"), amount: N("Amount"), side: N("Side"), balance: N("Balance") }),
+    roles: words(ROLE), levels: words(LEVEL), sides: words({ debit: N("Debit"), credit: N("Credit") }),
+    ui: words({ title: N("Validation"), summary: N("Summary"), heading: N("Heading"), level: N("Level"), count: N("Count"), month: N("Month"),
+      all_months: N("All months"), truncated: N("Only the first 100,000 rows are shown."), nothing: N("Nothing to export.") }),
+  });
+}
+
 function Validation({ month }: { month: string | null }): ReactNode {
   const { ws } = useApp();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const { data, error, loading } = useLoad<any>(() => get(wsPath(ws, `/ledger/validation${month ? `?month=${month}` : ""}`)), [ws.id, month]);
   if (loading && !data) return <Loading />;
   if (error) return <Fail error={error} />;
   const v = data;
   const cur = v.currency;
+  // every item of one heading (or of all of them) as an Excel file; the company filter is added like on any report
+  const exportXlsx = async (kind: string | null): Promise<void> => {
+    setBusy(kind || "all"); setFailed(null);
+    try {
+      const q = new URLSearchParams({ labels: exportLabels() });
+      if (month) q.set("month", month);
+      if (kind) q.set("kind", kind);
+      if (lang() === "ar") q.set("rtl", "1");
+      await download(withLedger(wsPath(ws, `/ledger/validation/export?${q}`)), `OfinTech-Desk-validation-${kind || "all"}-${month || "all-months"}.xlsx`);
+    } catch (e) { setFailed(e instanceof Error ? e.message : String(e)); } finally { setBusy(null); }
+  };
   const sample = (kind: string, s: any): ReactNode => {
     const m = month || (s.date ? s.date.slice(0, 7) : null);
     if (s.entry) return <a href={`#/${withQ(`overview/entry/${encodeURIComponent(s.entry)}`, { month: m, from: "ledger" })}`}>{s.entry}</a>;
@@ -231,10 +258,18 @@ function Validation({ month }: { month: string | null }): ReactNode {
           <p className="small muted">{v.balance?.balanced ? tr("Debits equal credits across the ledger.") : tr("Debits and credits differ by {0} across the ledger.", { 0: fmtMoney(v.balance?.difference, cur) })}</p></div>
         <div className="health-prov"><Prov kind={v.provenance.kind} /><div className="xs muted">{tr(PROV_WHY[v.provenance.kind])}</div></div>
       </section>
+      <div className="row" style={{ justifyContent: "flex-end", marginBottom: 8 }}>
+        <button className="btn small" disabled={busy !== null || !v.checks.some((c: any) => c.count > 0)}
+          onClick={() => void exportXlsx(null)}><Icon name="download" size={14} />{tr("Export all")}</button>
+      </div>
+      {failed && <p className="notice">{failed}</p>}
       <ul className="exec-list">
         {v.checks.map((c: any) => (
           <li key={c.kind} className={c.count ? `exec-risk ${c.level === "high" ? "high" : ""}` : ""} style={c.count ? {} : { opacity: .55 }}>
-            <div className="spread"><b>{tr(CHECK[c.kind]?.[0] || c.kind)}</b><span className="num">{fmtNumber(c.count, 0)}</span></div>
+            <div className="spread"><b>{tr(CHECK[c.kind]?.[0] || c.kind)}</b>
+              <span className="row" style={{ gap: 10 }}>
+                {c.count > 0 && <button className="btn small" disabled={busy !== null} onClick={() => void exportXlsx(c.kind)}><Icon name="download" size={14} />{tr("Export")}</button>}
+                <span className="num">{fmtNumber(c.count, 0)}</span></span></div>
             <div className="xs muted">{tr(CHECK[c.kind]?.[1] || "")} {c.count > 0 && <span className="tag">{tr(LEVEL[c.level])}</span>}</div>
             {c.samples.length > 0 && <ul className="plain small" style={{ marginTop: 6 }}>
               {c.samples.map((s: any, i: number) => <li key={i}>{sample(c.kind, s)} <span className="muted">{detail(s)}</span></li>)}

@@ -309,6 +309,43 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual({c["kind"]: c["count"] for c in after["checks"] if c["count"]}, {"suspense_balances": 1})
         self.assertEqual(after["provenance"]["kind"], "actual")
 
+    def test_validation_exports_every_item_not_the_samples(self) -> None:
+        import io
+        import json
+        from urllib.parse import quote
+
+        from openpyxl import load_workbook
+
+        h, ws = self.h, self.ws
+        base = f"/api/w/{ws}/ledger/validation/export"
+        labels = quote(json.dumps({"kinds": {"unconfirmed_roles": "Accounts needing a role", "suspense_balances": "Suspense"},
+                                   "cols": {"account": "Account", "role": "Role", "balance": "Balance"},
+                                   "roles": {}, "levels": {"high": "Fix first", "medium": "Check"},
+                                   "ui": {"summary": "Summary", "heading": "Heading", "level": "Level", "count": "Count"}}))
+        # one heading: all 23 accounts (the page shows eight), a sheet of its own
+        r = h.client.get(f"{base}?kind=unconfirmed_roles&labels={labels}&rtl=1")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("attachment", r.headers["content-disposition"])
+        wb = load_workbook(io.BytesIO(r.content))
+        self.assertEqual(wb.sheetnames, ["Accounts needing a role"])
+        sheet = wb.active
+        self.assertEqual([c.value for c in sheet[1]], ["Account", "Role"])
+        self.assertEqual(sheet.max_row, 1 + 23)
+        self.assertTrue(sheet.sheet_view.rightToLeft)
+        # everything: a summary of all headings, and a sheet for each that found something
+        wb = load_workbook(io.BytesIO(h.client.get(f"{base}?labels={labels}").content))
+        self.assertEqual(wb.sheetnames, ["Summary", "Suspense", "Accounts needing a role"])
+        summary = wb["Summary"]
+        counts = {row[0].value: row[2].value for row in summary.iter_rows(min_row=5)}
+        self.assertEqual((counts["Suspense"], counts["Accounts needing a role"]), (1, 23))
+        self.assertEqual(wb["Suspense"]["A2"].value, "1900 Suspense")
+        # a month limits it, a stranger heading and bad labels are refused
+        month = load_workbook(io.BytesIO(h.client.get(f"{base}?month=2026-10&kind=unconfirmed_roles").content))
+        self.assertEqual(month.active.max_row, 1 + 17)
+        h.api("GET", f"{base}?kind=nonsense", expect=422)
+        h.api("GET", f"{base}?labels=not-json", expect=422)
+        h.api("GET", f"{base}?labels={quote(json.dumps({'kinds': {'x': 5}}))}", expect=422)
+
     def test_oversight(self) -> None:
         from unittest.mock import patch
 

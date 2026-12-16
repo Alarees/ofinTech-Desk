@@ -2125,5 +2125,15 @@ const d: Record<string, string> = {
   "Of which vendor bills": "Dont factures fournisseurs",
   "The confirmation date could not be read from Odoo, so the time to confirm is counted to the order date.": "La date de confirmation n'a pas pu être obtenue d'Odoo : le délai de confirmation est donc compté jusqu'à la date de la commande.",
   "The validation date could not be read from Odoo, so the time to validate an invoice is not shown.": "La date de validation n'a pas pu être obtenue d'Odoo : le délai de validation d'une facture n'est donc pas affiché.",
+  "Export": "Exporter",
+  "Export all": "Tout exporter",
+  "Count": "Nombre",
+  "Difference": "Écart",
+  "Heading": "Rubrique",
+  "Level": "Niveau",
+  "Side": "Sens",
+  "Summary": "Résumé",
+  "Nothing to export.": "Rien à exporter.",
+  "Only the first 100,000 rows are shown.": "Seules les 100 000 premières lignes sont affichées.",
 };
 export default d;

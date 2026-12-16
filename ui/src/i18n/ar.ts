@@ -2125,5 +2125,15 @@ const d: Record<string, string> = {
   "Of which vendor bills": "منها فواتير موردين",
   "The confirmation date could not be read from Odoo, so the time to confirm is counted to the order date.": "تعذّر الحصول على تاريخ التأكيد من أودو، فحُسب الزمن حتى تاريخ الأمر.",
   "The validation date could not be read from Odoo, so the time to validate an invoice is not shown.": "تعذّر الحصول على تاريخ الاعتماد من أودو، فلا يُعرض زمن اعتماد الفاتورة.",
+  "Export": "تصدير",
+  "Export all": "تصدير الكل",
+  "Count": "العدد",
+  "Difference": "الفرق",
+  "Heading": "العنوان",
+  "Level": "الدرجة",
+  "Side": "الجانب",
+  "Summary": "الملخص",
+  "Nothing to export.": "لا شيء للتصدير.",
+  "Only the first 100,000 rows are shown.": "تظهر أول 100,000 سطر فقط.",
 };
 export default d;

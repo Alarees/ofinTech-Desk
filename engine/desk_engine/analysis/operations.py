@@ -132,7 +132,8 @@ class Operations:
                 "confirmed": sum(1 for r in rows if r["confirmed"]), "provenance": self.engine.overview._provenance(meta)}
 
     # -- validation ----------------------------------------------------------------------------------------------------
-    def validation(self, ws_id: str, workspace: dict[str, Any], month: str | None = None) -> dict[str, Any]:
+    def validation(self, ws_id: str, workspace: dict[str, Any], month: str | None = None, full: bool = False) -> dict[str, Any]:
+        """``full``: every item of each check in ``samples`` (for the export), not the first eight."""
         led, meta, i = self._load(ws_id, month)
         months = led.months
         m = months[i] if month else None
@@ -142,7 +143,7 @@ class Operations:
         checks: list[dict[str, Any]] = []
 
         def add(kind: str, level: str, items: list[dict[str, Any]], count: int | None = None) -> None:
-            checks.append({"kind": kind, "level": level, "count": count if count is not None else len(items), "samples": items[:8]})
+            checks.append({"kind": kind, "level": level, "count": count if count is not None else len(items), "samples": items if full else items[:8]})
 
         sums: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0, 0])
         for ln in lines:
