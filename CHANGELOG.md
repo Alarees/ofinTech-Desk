@@ -7,6 +7,7 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Sudanese pound (SDG) in the currency list** of Settings and onboarding.
 - **Export the validation findings to Excel.** On *General ledger → Validation*, each heading has an *Export* button that saves
   every item under it (the page shows only eight), and *Export all* saves one workbook with a summary and a sheet per
   heading. The file follows the chosen month and company filter and is written in the language of the screen (right to

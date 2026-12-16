@@ -118,4 +118,4 @@ export const MONTHS = ["January", "February", "March", "April", "May", "June", "
 
 export const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CNY", "INR", "AUD", "CAD", "CHF", "SGD", "HKD", "AED", "SAR", "QAR",
   "KWD", "BHD", "OMR", "EGP", "ZAR", "NGN", "KES", "BRL", "MXN", "ARS", "CLP", "COP", "PEN", "SEK", "NOK", "DKK", "PLN",
-  "CZK", "HUF", "TRY", "ILS", "KRW", "IDR", "MYR", "THB", "PHP", "VND", "PKR", "BDT", "NZD"];
+  "CZK", "HUF", "TRY", "ILS", "KRW", "IDR", "MYR", "THB", "PHP", "VND", "PKR", "BDT", "NZD", "SDG"];
