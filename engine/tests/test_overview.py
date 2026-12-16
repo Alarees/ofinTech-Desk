@@ -309,6 +309,31 @@ class OperationsTests(unittest.TestCase):
         self.assertEqual({c["kind"]: c["count"] for c in after["checks"] if c["count"]}, {"suspense_balances": 1})
         self.assertEqual(after["provenance"]["kind"], "actual")
 
+    def test_an_entry_says_why_it_is_flagged(self) -> None:
+        from desk_engine.analysis.entry_review import entry_findings
+
+        def ln(row, debit, credit, account="Sales", code="4000", date="2026-10-05", cls="income"):
+            return {"row": row, "debit": debit, "credit": credit, "account": account, "account_code": code,
+                    "account_class": cls, "date": date, "entry": "E1"}
+
+        class Led:
+            names = {}
+            balances = {}
+            def role_of(self, line):
+                return "revenue" if line["account_class"] == "income" else "opex"
+
+        lines = [ln(1, 0, 100), ln(2, 60, 0, account="", code="", cls="")]
+        found = entry_findings(lines, led=Led(), chosen={}, month_key="2026-10", today="2026-12-16")
+        kinds = {f["kind"]: f for f in found}
+        self.assertEqual(kinds["unbalanced_entries"]["difference"], -40.0)
+        self.assertIn("no_account", kinds)
+        self.assertNotIn("contra_postings", kinds)       # a credit on income is the normal side
+        wrong = entry_findings([ln(3, 50, 0)], led=Led(), chosen={}, month_key=None, today="2026-12-16")
+        self.assertEqual([f["kind"] for f in wrong if f["kind"] == "contra_postings"], ["contra_postings"])
+        both = entry_findings([ln(1, 100, 100), ln(2, 0, 0)], led=Led(), chosen={"x": 1}, month_key=None, today="2026-12-16")
+        self.assertLessEqual({"debit_and_credit", "zero_lines"}, {f["kind"] for f in both})
+        self.assertEqual(entry_findings([], led=Led(), chosen={}, month_key=None, today="2026-12-16"), [])
+
     def test_validation_exports_every_item_not_the_samples(self) -> None:
         import io
         import json

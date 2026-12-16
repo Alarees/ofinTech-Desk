@@ -2135,5 +2135,11 @@ const d: Record<string, string> = {
   "Summary": "الملخص",
   "Nothing to export.": "لا شيء للتصدير.",
   "Only the first 100,000 rows are shown.": "تظهر أول 100,000 سطر فقط.",
+  "Why this entry is flagged": "لماذا يظهر هذا القيد للمراجعة؟",
+  "Debits {0}, credits {1}, difference {2}.": "المدين {0}، والدائن {1}، والفرق {2}.",
+  "Balance at month end {0}.": "الرصيد في نهاية الشهر {0}.",
+  "Line {0}: {1} on the unusual side.": "السطر {0}: {1} في الجانب غير المعتاد.",
+  "Line {0}: debit {1}, credit {2}.": "السطر {0}: مدين {1}، ودائن {2}.",
+  "Line {0}.": "السطر {0}.",
 };
 export default d;

@@ -2135,5 +2135,11 @@ const d: Record<string, string> = {
   "Summary": "Resumen",
   "Nothing to export.": "Nada que exportar.",
   "Only the first 100,000 rows are shown.": "Solo se muestran las primeras 100 000 filas.",
+  "Why this entry is flagged": "¿Por qué aparece este asiento para revisión?",
+  "Debits {0}, credits {1}, difference {2}.": "Debe {0}, haber {1}, diferencia {2}.",
+  "Balance at month end {0}.": "Saldo al cierre del mes {0}.",
+  "Line {0}: {1} on the unusual side.": "Línea {0}: {1} en el lado inusual.",
+  "Line {0}: debit {1}, credit {2}.": "Línea {0}: debe {1}, haber {2}.",
+  "Line {0}.": "Línea {0}.",
 };
 export default d;

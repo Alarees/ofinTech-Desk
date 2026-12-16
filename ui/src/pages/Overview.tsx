@@ -9,6 +9,7 @@ import { Chart } from "../components/charts";
 import { Empty, ErrorBox, Icon, Loading, PageHead, TileMoney, go, query, useAction, useLoad } from "../components/ui";
 import { N, lang, tr } from "../lib/i18n";
 import { TryDemoCompany } from "./DemoCompany";
+import { CHECK, LEVEL } from "../lib/checks";
 
 // ---- words --------------------------------------------------------------------------------------------------------
 const HEALTH: Record<string, [string, string]> = {
@@ -646,6 +647,17 @@ const SOURCE_KIND: Record<string, string> = {
   open_accounting: N("Open Accounting Connector"), gmail: N("Gmail attachment"), google_drive: "Google Drive",
 };
 
+// the figures behind one finding of the entry page
+function findingDetail(f: any, cur: string | undefined): string {
+  if (f.kind === "unbalanced_entries") return tr("Debits {0}, credits {1}, difference {2}.", { 0: fmtMoney(f.debit, cur), 1: fmtMoney(f.credit, cur), 2: fmtMoney(f.difference, cur) });
+  if (f.kind === "suspense_balances") return tr("Balance at month end {0}.", { 0: fmtMoney(f.balance, cur) });
+  if (f.kind === "contra_postings") return tr("Line {0}: {1} on the unusual side.", { 0: f.row ?? "—", 1: fmtMoney(f.amount, cur) });
+  if (f.kind === "debit_and_credit") return tr("Line {0}: debit {1}, credit {2}.", { 0: f.row ?? "—", 1: fmtMoney(f.debit, cur), 2: fmtMoney(f.credit, cur) });
+  if (f.row !== undefined && f.row !== null) return tr("Line {0}.", { 0: f.row });
+  if (f.account) return f.account;
+  return "";
+}
+
 function Entry({ entry, month, measure, account, from }: { entry: string; month: string | null; measure: string | null; account: string | null; from?: string | null }): ReactNode {
   const { ws } = useApp();
   const { data, error, loading } = useLoad<any>(() => get(wsPath(ws, `/overview/entries/${encodeURIComponent(entry)}${month ? `?month=${month}` : ""}`)), [ws.id, entry, month]);
@@ -669,6 +681,15 @@ function Entry({ entry, month, measure, account, from }: { entry: string; month:
       <PageHead title={tr("Journal entry {0}", { 0: e.entry })} sub={<>{fmtDate(e.date)}{e.type ? ` · ${e.type}` : ""} · {e.balanced ? tr("balanced") : tr("does not balance")}</>}
         actions={<button className="btn" onClick={() => history.back()}>{tr("Back")}</button>} />
       <div className="row xs" style={{ marginBottom: 12 }}><Prov kind={e.provenance.kind} /><span className="muted">{tr(PROV_WHY[e.provenance.kind])}</span></div>
+      {(e.findings || []).length > 0 && <section className="notice" style={{ marginBottom: 12 }}>
+        <b>{tr("Why this entry is flagged")}</b>
+        <ul className="plain small" style={{ marginTop: 6 }}>
+          {e.findings.map((f: any, i: number) => (
+            <li key={i}><b>{tr(CHECK[f.kind]?.[0] || f.kind)}</b> {tr(CHECK[f.kind]?.[1] || "")} <span className="muted">{findingDetail(f, cur)}</span>
+              {" "}<span className="tag">{tr(LEVEL[f.level] || f.level)}</span></li>
+          ))}
+        </ul>
+      </section>}
       <div className="entry-layout">
         <div className="table-wrap" style={{ maxHeight: "none" }}>
           <table className="ledger">

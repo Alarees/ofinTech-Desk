@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..db import loads
 from ..errors import Invalid, NotFound
+from .entry_review import entry_findings
 from .kpis import Evaluator
 from .ledger import Ledger, month_of
 from .roles import INCOME_ROLES, PL_ROLES, account_key
@@ -503,7 +504,10 @@ class Overview:
                            "refreshed_at": ds["refreshed_at"] if ds else None, "rows": ds["row_count"] if ds else None},
                 "audit": [{"action": a["action"], "by": a["user_name"], "at": a["created_at"], "detail": loads(a["detail"], None)}
                           for a in audit],
-                "documents": []}
+                "documents": [],
+                "findings": entry_findings(lines, led=led, chosen=self.engine.analysis._roles(ws_id, did),
+                                           month_key=min(ln["date"] for ln in lines)[:7] if lines else None,
+                                           today=service_today())}
 
     # -- AI insights ------------------------------------------------------------------------------------------------------
     async def ai_insights(self, ws_id: str, workspace: dict[str, Any], month: str | None, language: str) -> dict[str, Any]:

@@ -8,6 +8,7 @@ import { Empty, ErrorBox, Icon, Loading, PageHead, go, query, useLoad } from "..
 import { withLedger } from "../lib/ledger";
 import { N, lang, tr } from "../lib/i18n";
 import { Prov } from "./Overview";
+import { CHECK, LEVEL } from "../lib/checks";
 
 const TABS: [string, string][] = [["entries", N("Journal entries")], ["accounts", N("Accounts")], ["validation", N("Validation")]];
 const ROLE: Record<string, string> = {
@@ -18,20 +19,6 @@ const ROLE: Record<string, string> = {
   other_income: N("Other income"), cogs: N("Cost of sales"), payroll: N("Payroll"), opex: N("Other operating expenses"),
   depreciation: N("Depreciation and amortisation"), interest: N("Interest"), tax: N("Tax on profit"), other_expense: N("Other expenses"),
 };
-const CHECK: Record<string, [string, string]> = {
-  unbalanced_entries: [N("Entries that do not balance"), N("Debits and credits of the entry differ.")],
-  single_line_entries: [N("Single-line entries"), N("An entry with one line cannot balance; the other side is missing.")],
-  no_account: [N("Lines without an account"), N("The line names no account, so it counts nowhere.")],
-  no_date: [N("Lines without a usable date"), N("The line has no date, so it belongs to no month.")],
-  future_date: [N("Lines dated in the future"), N("Dated after today.")],
-  debit_and_credit: [N("Lines with both a debit and a credit"), N("A line carries an amount on both sides.")],
-  zero_lines: [N("Zero lines"), N("Neither a debit nor a credit.")],
-  suspense_balances: [N("Balances on suspense or clearing accounts"), N("Money parked on an account that should be cleared before the close.")],
-  unconfirmed_roles: [N("Accounts whose role is still a suggestion"), N("Confirm them under Financial analysis → Account roles; until then the figures are unverified.")],
-  unexpected_balance_sign: [N("Balances on the wrong side"), N("A bank or receivables account in credit, or a payables account in debit.")],
-  contra_postings: [N("Postings on the unusual side"), N("A debit on an income account or a credit on a cost account: a reversal, a credit note or a mistake.")],
-};
-const LEVEL: Record<string, string> = { high: N("Fix before relying on the figures"), medium: N("Check"), low: N("Note") };
 const PROV_WHY: Record<string, string> = {
   actual: N("Booked in the ledger, with account roles confirmed by finance."),
   unverified: N("Booked in the ledger, but the account roles are still the engine's suggestion."),

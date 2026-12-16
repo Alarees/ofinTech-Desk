@@ -7,6 +7,8 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ### Added
 
+- **Why an entry is flagged.** Opening a journal entry from the validation tab now lists the reasons it was flagged (unbalanced,
+  no account, suspense balance, role not confirmed, and so on), with the figures behind each. The entry endpoint returns `findings`.
 - **Sudanese pound (SDG) in the currency list** of Settings and onboarding.
 - **Export the validation findings to Excel.** On *General ledger → Validation*, each heading has an *Export* button that saves
   every item under it (the page shows only eight), and *Export all* saves one workbook with a summary and a sheet per
