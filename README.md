@@ -27,6 +27,12 @@
   <a href="https://devhunt.org/tool/ofintech-desk" target="_blank" title="OfinTech Desk on DevHunt"><img src="https://devhunt.org/badge/ofintech-desk.svg" alt="OfinTech Desk - Featured on DevHunt" width="220" height="54" /></a>
 </p>
 
+<div align="center">
+  
+[![build](https://github.com/Alarees/ofinTech-Desk/actions/workflows/build.yml/badge.svg?branch=rotana)](https://github.com/Alarees/ofinTech-Desk/actions/workflows/build.yml)
+  
+</div>
+
 ---
 
 OfinTech Desk reads your ledger, spreadsheets, documents and inbox, does the arithmetic in code, fills in your own
