@@ -121,8 +121,8 @@ One application, three views of the navigation rail (docs/DESIGN.md):
 
 | View | Default for | Shows |
 |---|---|---|
-| Executive | viewer | Overview, Assistant, Dashboards, Inbox, Search |
-| Finance | admin, owner | plus Statements, Financial analysis, Cost centres, Month-end close, Oversight, Data, Files, Documents |
+| Executive | viewer | Overview, KPI, Year in review, Assistant, Dashboards, Inbox, Search |
+| Finance | admin, owner | plus Statements, Financial analysis, KPI, Year in review, Cost centres, Month-end close, Oversight, Data, Files, Documents |
 | Accounting | editor | everything, including General ledger and Oversight |
 
 A view only changes what the rail shows. The person can switch at any time; the server checks the role on every

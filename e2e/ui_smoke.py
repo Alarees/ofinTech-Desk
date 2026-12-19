@@ -521,11 +521,20 @@ def run_steps(pg, base, out, xlsx):
         pg.get_by_role("button", name="Save image").nth(1).click()
     card.value.save_as(str(out / "review-card-revenue.png"))
     pg.screenshot(path=str(out / "review.png"), full_page=True)
-    # the view switch only changes the rail; the executive view shows six sections (the year in review among them)
+    # the view switch only changes the rail; check the exact navigation contract for each view
     pg.get_by_role("tab", name="Executive").click()
-    assert pg.locator(".nav a").count() == 6 + 2, pg.locator(".nav").inner_text()   # plus Connections and Settings
+    executive_links = pg.locator(".nav a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
+    assert executive_links == [
+        "#/overview", "#/search", "#/chat", "#/dashboards", "#/kpi", "#/review", "#/inbox",
+        "#/connections", "#/settings",
+    ], executive_links
     pg.get_by_role("tab", name="Accounting").click()
-    assert pg.locator(".nav a").count() == 19 + 2   # all NAV items (Year in review added), plus Connections and Settings
+    accounting_links = pg.locator(".nav a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
+    assert accounting_links == [
+        "#/overview", "#/finance", "#/search", "#/chat", "#/dashboards", "#/analysis", "#/kpi", "#/review",
+        "#/costcentres", "#/customers", "#/close", "#/ledger", "#/oversight", "#/data", "#/files", "#/documents",
+        "#/workflows", "#/memory", "#/skills", "#/inbox", "#/connections", "#/settings",
+    ], accounting_links
     pg.get_by_role("tab", name="Finance").click()
     pg.goto(f"{base}/#/analysis/forecasts")
     pg.get_by_role("button", name="New forecast").click()
@@ -554,7 +563,7 @@ def run_steps(pg, base, out, xlsx):
     pg.wait_for_selector("text=now in the ledger “Close GL · General ledger”")
     pg.goto(f"{base}/#/close")
     pg.wait_for_selector("text=Prepare a month")
-    gl = pg.locator("select option", has_text="Close GL").get_attribute("value")
+    gl = pg.get_by_label("Company").locator("option", has_text="Close GL").first.get_attribute("value")
     pg.locator(".close-start select").select_option(gl)
     pg.locator(".close-start input[type=month]").fill("2026-09")
     pg.get_by_role("button", name="Prepare the close").click()
