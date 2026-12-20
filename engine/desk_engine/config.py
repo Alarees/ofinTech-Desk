@@ -20,7 +20,7 @@ from typing import Any
 
 from .errors import ConfigError
 
-VERSION = "1.5.0"
+VERSION = "2.2.0"
 
 
 def _env(name: str, default: str = "") -> str:

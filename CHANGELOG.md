@@ -5,6 +5,13 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ## Unreleased
 
+## 2.2.0 - 2026-12-20
+
+### Fixed
+
+- **The Windows desktop app starts again.** The engine stopped at start-up with `No module named 'resource'`, a module that
+  exists only on Linux and macOS. Process metrics now fall back to the Windows API when it is missing.
+
 ### Added
 
 - **Why an entry is flagged.** Opening a journal entry from the validation tab now lists the reasons it was flagged (unbalanced,
