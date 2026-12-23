@@ -32,6 +32,8 @@ cmd = [
     "--collect-submodules", "httpx2",
     "--collect-data", "docx",
     "--collect-submodules", "pypdf",
+    # zoneinfo loads these by name at run time, so nothing imports them; Windows has no system copy.
+    "--collect-all", "tzdata",
     str(root / "packaging" / "entry.py"),
 ]
 print(" ".join(cmd))
