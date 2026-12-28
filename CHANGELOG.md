@@ -5,6 +5,12 @@ migrations are applied automatically on start-up and are never rewritten once re
 
 ## Unreleased
 
+## 2.2.1 - 2026-12-23
+
+### Fixed
+
+- Creating a workspace works on Windows: time zones are no longer rejected.
+
 ## 2.2.0 - 2026-12-20
 
 ### Fixed
